@@ -141,7 +141,7 @@
     {
       "id": "account-lifecycle",
       "name": "Account Lifecycle",
-      "description": "Account domain (production): user account events (e.g. deletions) by day, keyed by email.",
+      "description": "Account domain (production): user account events (e.g. creations, deletions) by day, keyed by email.",
       "tags": ["continuum-home"],
       "params": [
         { "name": "from", "type": "timestamp", "required": true },

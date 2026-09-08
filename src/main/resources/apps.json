@@ -14,7 +14,7 @@
         "watchlist": ["WATCHLIST_ADDED", "WATCHLIST_UPDATED", "WATCHLIST_REMOVED"],
         "investments": ["INVESTMENT_CREATED", "INVESTMENT_UPDATED", "INVESTMENT_DELETED"],
         "subscriptions": ["SUBSCRIPTION_CREATED", "SUBSCRIPTION_UPDATED", "SUBSCRIPTION_DELETED"],
-        "account": ["USER_DELETED"]
+        "account": ["USER_CREATED", "USER_DELETED"]
       }
     },
     {

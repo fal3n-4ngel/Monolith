@@ -12,12 +12,43 @@ jobs:
 
     steps:
       - name: Send Keep-Alive Ping
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          echo "Pinging https://monolith-postbacks.adithyakrishnan.com/health..."
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://monolith-postbacks.adithyakrishnan.com/health)
+          set -euo pipefail
+          HEALTH_URL="https://monolith-postbacks.adithyakrishnan.com/health"
+          echo "Pinging ${HEALTH_URL}..."
+          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$HEALTH_URL" || echo "000")
           echo "Response Status: HTTP $HTTP_STATUS"
           if [ "$HTTP_STATUS" -eq 200 ]; then
             echo "✅ Container is warm and responsive!"
           else
-            echo "⚠️ Non-200 status code: $HTTP_STATUS"
+            echo "❌ Non-200 status code detected: HTTP $HTTP_STATUS"
+            if [ -n "${DISCORD_WEBHOOK_URL:-}" ]; then
+              echo "Posting failure alert to Discord..."
+              jq -n \
+                --arg title "🚨 System Alert: Monolith Postback Health Check Failed" \
+                --arg description "The Cloud Run postback service at \`${HEALTH_URL}\` returned HTTP **${HTTP_STATUS}**." \
+                --arg run_url "$RUN_URL" \
+                --argjson color 16711680 \
+                '{
+                  username: "Monolith Alerts",
+                  embeds: [{
+                    title: $title,
+                    description: $description,
+                    color: $color,
+                    fields: [
+                      { name: "HTTP Status", value: $description, inline: false },
+                      { name: "Workflow Run", value: $run_url, inline: false }
+                    ],
+                    footer: { text: "Monolith Postbacks • GitHub Actions Keep-Alive" },
+                    timestamp: (now | todate)
+                  }]
+                }' > discord_payload.json
+              curl -sS -X POST "$DISCORD_WEBHOOK_URL" \
+                -H "Content-Type: application/json" \
+                -d @discord_payload.json || echo "Failed to post to Discord"
+            fi
+            exit 1
           fi

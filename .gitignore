@@ -9,6 +9,7 @@ target/
 *.iml
 *.ipr
 out/
+infra/*
 
 ### Eclipse ###
 .apt_generated

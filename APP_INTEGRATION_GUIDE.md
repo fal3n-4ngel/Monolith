@@ -20,8 +20,7 @@ setup, no new Secret Manager entry.
 
 ## Step 1 — Open an integration ticket
 
-Open a ticket on **[GitHub Project Board 4](https://github.com/users/fal3n-4ngel/projects/4)**
-using the **App Integration Request** template, stating:
+Open an **[App Integration Request](https://github.com/fal3n-4ngel/Monolith/issues/new?template=app-integration.yml)** issue (also tracked on **[GitHub Project Board 4](https://github.com/users/fal3n-4ngel/projects/4)**), stating:
 
 - **App id** — lowercase, dashes only, e.g. `task-app`. Becomes the `sourceApp` value and the
   BigQuery table prefix (`task_app_*`).

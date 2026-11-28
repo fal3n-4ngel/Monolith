@@ -7,12 +7,14 @@ FROM maven:3.9.9-eclipse-temurin-21 AS builder
 WORKDIR /build
 
 # Dependencies resolve in their own layer so a source-only change does not
-# re-download the world on every push.
+# re-download the world on every push. Use GCS Maven Central mirror to avoid
+# Maven Central 429 rate limits on shared CI runners.
 COPY pom.xml .
-RUN --mount=type=cache,target=/root/.m2 mvn -B -q dependency:go-offline
+RUN printf '<settings><mirrors><mirror><id>google-maven-central</id><url>https://maven-central.storage-download.googleapis.com/maven2</url><mirrorOf>central</mirrorOf></mirror></mirrors></settings>\n' > /tmp/m2-settings.xml
+RUN --mount=type=cache,target=/root/.m2 mvn -B -q -s /tmp/m2-settings.xml dependency:go-offline
 
 COPY src ./src
-RUN --mount=type=cache,target=/root/.m2 mvn -B -q package -DskipTests
+RUN --mount=type=cache,target=/root/.m2 mvn -B -q -s /tmp/m2-settings.xml package -DskipTests
 
 # ---------------------------------------------------------------------------
 # Stage 2 — expand the fat jar and pre-train a CDS archive

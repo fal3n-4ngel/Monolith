@@ -1,0 +1,42 @@
+name: App / Event Integration Request
+description: Register a new app or add domain events to an existing app in apps.json
+title: "[Integration] "
+labels: ["app-integration"]
+body:
+  - type: input
+    id: app_id
+    attributes:
+      label: App ID
+      description: Lowercase, dashes only (e.g. `task-app`).
+      placeholder: task-app
+    validations:
+      required: true
+
+  - type: input
+    id: domain
+    attributes:
+      label: Domain
+      description: Lowercase domain/table group name (e.g. `tasks`, `expenses`).
+      placeholder: tasks
+    validations:
+      required: true
+
+  - type: textarea
+    id: events
+    attributes:
+      label: Events
+      description: >
+        Comma- or newline-separated `UPPER_SNAKE_CASE` event names. Append `:create`, `:update`, or `:delete`
+        if the name does not end with a standard action suffix.
+      placeholder: TASK_CREATED, TASK_UPDATED, TASK_COMPLETED:update
+    validations:
+      required: true
+
+  - type: input
+    id: readback_reports
+    attributes:
+      label: Readback Reports
+      description: Optional comma-separated report IDs from `reports.json` this app may run (e.g. `audit-log, daily-volume`).
+      placeholder: audit-log
+    validations:
+      required: false

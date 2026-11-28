@@ -1,5 +1,7 @@
 package com.dashboard.api.config;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -7,7 +9,7 @@ import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.RejectedExecutionHandler;
 
 /**
  * Async thread pool configuration for BigQuery ingest and Discord notifications.
@@ -17,6 +19,8 @@ import java.util.concurrent.ThreadPoolExecutor;
 @EnableConfigurationProperties({AuditProperties.class, ReportProperties.class})
 public class IngestInfrastructureConfig {
 
+    private static final Logger log = LoggerFactory.getLogger(IngestInfrastructureConfig.class);
+
     @Bean("bigqueryExecutor")
     TaskExecutor bigqueryExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
@@ -24,7 +28,7 @@ public class IngestInfrastructureConfig {
         executor.setMaxPoolSize(2);
         executor.setQueueCapacity(200);
         executor.setThreadNamePrefix("ingest-bq-");
-        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
+        executor.setRejectedExecutionHandler(discardAndLog("bigqueryExecutor"));
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(10);
         executor.initialize();
@@ -39,10 +43,15 @@ public class IngestInfrastructureConfig {
         executor.setMaxPoolSize(2);
         executor.setQueueCapacity(50);
         executor.setThreadNamePrefix("ingest-discord-");
-        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardPolicy());
+        executor.setRejectedExecutionHandler(discardAndLog("discordExecutor"));
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(10);
         executor.initialize();
         return executor;
+    }
+
+    private static RejectedExecutionHandler discardAndLog(String poolName) {
+        return (task, executor) -> log.warn(
+                "[Async] {} queue full ({} queued); dropping task", poolName, executor.getQueue().size());
     }
 }

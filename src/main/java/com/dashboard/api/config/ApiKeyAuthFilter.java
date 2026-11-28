@@ -116,6 +116,9 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     }
 
     private AuthenticatedClient verifyGoogleIdToken(String token) {
+        if (!looksLikeJwt(token)) {
+            return null;
+        }
         try {
             GoogleIdToken idToken = googleVerifier.verify(token);
             if (idToken == null) {
@@ -165,6 +168,17 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         return MessageDigest.isEqual(
                 expected.getBytes(StandardCharsets.UTF_8),
                 actual.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static boolean looksLikeJwt(String token) {
+        int firstDot = token.indexOf('.');
+        if (firstDot <= 0) {
+            return false;
+        }
+        int secondDot = token.indexOf('.', firstDot + 1);
+        return secondDot > firstDot + 1
+                && secondDot < token.length() - 1
+                && token.indexOf('.', secondDot + 1) < 0;
     }
 
     private static boolean hasText(String s) {

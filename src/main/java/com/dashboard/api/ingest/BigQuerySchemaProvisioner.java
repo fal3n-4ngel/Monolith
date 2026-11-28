@@ -8,6 +8,7 @@ import com.google.cloud.bigquery.DatasetId;
 import com.google.cloud.bigquery.DatasetInfo;
 import com.google.cloud.bigquery.JobId;
 import com.google.cloud.bigquery.QueryJobConfiguration;
+import com.google.cloud.bigquery.Table;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -18,8 +19,10 @@ import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -82,13 +85,14 @@ public class BigQuerySchemaProvisioner {
         try {
             ensureDataset(bigQuery, dataset);
 
+            Set<String> existing = listTableNames(bigQuery, dataset);
             List<String> missing = new ArrayList<>();
             for (String table : tables().keySet()) {
-                if (!tableExists(bigQuery, dataset, table)) {
+                if (!existing.contains(table)) {
                     missing.add(table);
                 }
             }
-            boolean viewExists = tableExists(bigQuery, dataset, "all_events");
+            boolean viewExists = existing.contains("all_events");
 
             if (missing.isEmpty() && viewExists) {
                 log.info("[Provision] Schema already in sync ({} table(s), all_events present)", tables().size());
@@ -140,12 +144,16 @@ public class BigQuerySchemaProvisioner {
                 + "CLUSTER BY local_user_id, event_type");
     }
 
-    private boolean tableExists(BigQuery bigQuery, String dataset, String table) {
+    private Set<String> listTableNames(BigQuery bigQuery, String dataset) {
+        Set<String> names = new HashSet<>();
         try {
-            return bigQuery.getTable(dataset, table) != null;
+            for (Table table : bigQuery.listTables(dataset).iterateAll()) {
+                names.add(table.getTableId().getTable());
+            }
         } catch (RuntimeException e) {
-            return false;
+            log.warn("[Provision] Could not list tables in '{}'; falling back to empty set: {}", dataset, e.getMessage());
         }
+        return names;
     }
 
     private void rebuildAllEventsView(BigQuery bigQuery, String dataset) {

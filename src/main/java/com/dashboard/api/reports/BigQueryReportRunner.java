@@ -75,6 +75,9 @@ public class BigQueryReportRunner {
         if (reportProps.maxBytesBilled() > 0) {
             config.setMaximumBytesBilled(reportProps.maxBytesBilled());
         }
+        if (reportProps.timeoutMillis() > 0) {
+            config.setJobTimeoutMs(reportProps.timeoutMillis());
+        }
 
         TableResult result = execute(bigQuery, config.build());
 

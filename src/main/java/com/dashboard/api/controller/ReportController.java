@@ -17,7 +17,12 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -48,9 +53,9 @@ public class ReportController {
     @Operation(summary = "Run a report and return its result as CSV",
             security = @SecurityRequirement(name = "BearerAuth"))
     @PostMapping(value = "/{id}/run", produces = "text/csv")
-    public ResponseEntity<String> run(@PathVariable String id,
-                                      @RequestBody(required = false) Map<String, Object> body,
-                                      Authentication authentication) {
+    public ResponseEntity<StreamingResponseBody> run(@PathVariable String id,
+                                                     @RequestBody(required = false) Map<String, Object> body,
+                                                     Authentication authentication) {
         Map<String, String> params = new LinkedHashMap<>();
         if (body != null) {
             body.forEach((k, v) -> {
@@ -63,29 +68,32 @@ public class ReportController {
         BigQueryReportRunner.Result result = service.run(AuthenticatedClient.require(authentication), id, params);
         String filename = "report-" + id + "-" + LocalDateTime.now().withNano(0).toString().replace(":", "-") + ".csv";
 
+        StreamingResponseBody stream = outputStream -> {
+            try (Writer writer = new BufferedWriter(new OutputStreamWriter(outputStream, StandardCharsets.UTF_8))) {
+                writeRow(writer, result.columns());
+                for (List<String> row : result.rows()) {
+                    writeRow(writer, row);
+                }
+                writer.flush();
+            }
+        };
+
         return ResponseEntity.ok()
                 .contentType(TEXT_CSV)
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
                 .header("X-Report-Truncated", Boolean.toString(result.truncated()))
-                .body(toCsv(result.columns(), result.rows()));
+                .body(stream);
     }
 
-    private static String toCsv(List<String> columns, List<List<String>> rows) {
-        StringBuilder sb = new StringBuilder();
-        appendRow(sb, columns);
-        for (List<String> row : rows) {
-            appendRow(sb, row);
-        }
-        return sb.toString();
-    }
-
-    private static void appendRow(StringBuilder sb, List<String> cells) {
+    private static void writeRow(Writer writer, List<String> cells) throws IOException {
         for (int i = 0; i < cells.size(); i++) {
             if (i > 0) {
-                sb.append(',');
+                writer.write(',');
             }
-            sb.append('"').append(cells.get(i).replace("\"", "\"\"")).append('"');
+            writer.write('"');
+            writer.write(cells.get(i).replace("\"", "\"\""));
+            writer.write('"');
         }
-        sb.append("\r\n");
+        writer.write("\r\n");
     }
 }

@@ -1,0 +1,107 @@
+name: Register App or Events
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: "App ID (lowercase, dashes only, e.g. task-app)"
+        required: true
+        type: string
+      domain:
+        description: "Domain name (lowercase, e.g. tasks)"
+        required: true
+        type: string
+      events:
+        description: "Comma-separated event names (e.g. TASK_CREATED,TASK_COMPLETED:update)"
+        required: true
+        type: string
+      readback_reports:
+        description: "Optional comma-separated report IDs for readback (e.g. audit-log,daily-volume)"
+        required: false
+        default: ""
+        type: string
+
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  register:
+    name: Update apps.json & open PR
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (
+        contains(github.event.issue.labels.*.name, 'app-integration') &&
+        (github.event.issue.author_association == 'OWNER' || github.event.issue.author_association == 'COLLABORATOR')
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Update apps.json
+        id: update
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          if [ "${{ github.event_name }}" = "issues" ]; then
+            printf '%s\n' "$ISSUE_BODY" > /tmp/issue_body.md
+            OUT=$(python3 .github/scripts/register_app.py --issue-body-file /tmp/issue_body.md)
+          else
+            OUT=$(python3 .github/scripts/register_app.py \
+              --app-id "${{ inputs.app_id }}" \
+              --domain "${{ inputs.domain }}" \
+              --events "${{ inputs.events }}" \
+              --readback-reports "${{ inputs.readback_reports }}")
+          fi
+          echo "$OUT"
+          for kv in $OUT; do
+            echo "$kv" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Set up JDK 21
+        if: steps.update.outputs.changed == 'True'
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Validate registry
+        if: steps.update.outputs.changed == 'True'
+        run: >
+          mvn -B -q test
+          -Dtest=AppRegistryTest,ClientRegistryTest,ClientKeyMapTest,ReportRegistryTest,RegistryConsistencyTest,AuthenticatedClientTest
+          -Dsurefire.failIfNoSpecifiedTests=true
+
+      - name: Create Pull Request
+        if: steps.update.outputs.changed == 'True'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="chore/register-${{ steps.update.outputs.app_id }}-${{ github.run_id }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add src/main/resources/apps.json
+          git commit -m "chore(registry): register ${{ steps.update.outputs.app_id }} (${{ steps.update.outputs.domain }})"
+          git push -u origin "$BRANCH"
+
+          BODY="Automated registration update to \`src/main/resources/apps.json\` for **${{ steps.update.outputs.app_id }}** (domain: \`${{ steps.update.outputs.domain }}\`)."
+          if [ "${{ github.event_name }}" = "issues" ]; then
+            BODY="${BODY}"$'\n\n'"Closes #${{ github.event.issue.number }}"
+          fi
+
+          PR_URL=$(gh pr create \
+            --title "chore(registry): register ${{ steps.update.outputs.app_id }} (${{ steps.update.outputs.domain }})" \
+            --body "$BODY" \
+            --base "${{ github.event.repository.default_branch }}" \
+            --head "$BRANCH")
+
+          echo "Created PR: $PR_URL"
+          if [ "${{ github.event_name }}" = "issues" ]; then
+            gh issue comment "${{ github.event.issue.number }}" --body "Opened PR to update \`apps.json\`: $PR_URL"
+          fi

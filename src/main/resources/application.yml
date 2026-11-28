@@ -10,8 +10,6 @@ server:
     # Caps the work an unauthenticated caller can force per request.
     max-http-form-post-size: 64KB
     max-swallow-size: 128KB
-    threads:
-      max: 50
   max-http-request-header-size: 16KB
 
 spring:

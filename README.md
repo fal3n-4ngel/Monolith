@@ -3,16 +3,16 @@
 
   <br>
   <div>
-    <a href="https://github.com/fal3n-4ngel/Monolith-API/issues">
-        <img src="https://img.shields.io/github/issues/fal3n-4ngel/Monolith-API?color=fab387&labelColor=303446&style=for-the-badge">
+    <a href="https://github.com/fal3n-4ngel/Monolith/issues">
+        <img src="https://img.shields.io/github/issues/fal3n-4ngel/Monolith?color=fab387&labelColor=303446&style=for-the-badge">
     </a>
-    <a href="https://github.com/fal3n-4ngel/Monolith-API/stargazers">
-        <img src="https://img.shields.io/github/stars/fal3n-4ngel/Monolith-API?color=ca9ee6&labelColor=303446&style=for-the-badge">
+    <a href="https://github.com/fal3n-4ngel/Monolith/stargazers">
+        <img src="https://img.shields.io/github/stars/fal3n-4ngel/Monolith?color=ca9ee6&labelColor=303446&style=for-the-badge">
     </a>
-    <a href="https://github.com/fal3n-4ngel/Monolith-API">
-        <img src="https://img.shields.io/github/repo-size/fal3n-4ngel/Monolith-API?color=ea999c&labelColor=303446&style=for-the-badge">
+    <a href="https://github.com/fal3n-4ngel/Monolith">
+        <img src="https://img.shields.io/github/repo-size/fal3n-4ngel/Monolith?color=ea999c&labelColor=303446&style=for-the-badge">
     </a>
-    <a href="https://github.com/fal3n-4ngel/Monolith-API/blob/main/LICENSE">
+    <a href="https://github.com/fal3n-4ngel/Monolith">
         <img src="https://img.shields.io/static/v1.svg?style=for-the-badge&label=License&message=MIT&logoColor=ca9ee6&colorA=313244&colorB=cba6f7"/>
     </a>
     <br>
@@ -45,7 +45,7 @@ Build:      Multi-stage Docker, CDS archive for cold start, --min-instances=0
 - **Fail-closed ingest.** `POST /api/v1/events/postback` — an app or event type outside the `apps.json` allowlist returns `400` and stores nothing; a missing API key rejects every request rather than falling open.
 - **Scoped audit-log reads.** `GET /api/v1/audit/logs` — newest-first history, confined server-side to the calling credential's app. A client key cannot read another app's events.
 - **Admin-authored reports.** `GET /api/v1/reports` + `POST /api/v1/reports/{id}/run` — a checked-in catalog of parameterised `SELECT`s, run on demand and streamed back as CSV. No arbitrary SQL crosses the wire.
-- **Onboarding is one file.** A new app is a block in `apps.json` and a merge — no code change. On boot the BigQuery tables and the `all_events` view self-provision, and the app's key derives from its id (no Secret Manager change).
+- **Onboarding is one file (or one issue).** A new app is a block in `apps.json` and a merge — no code change (or open an `app-integration` issue / trigger the `Register App or Events` workflow to generate the PR automatically). On boot the BigQuery tables and the `all_events` view self-provision, and the app's key derives from its id (no Secret Manager change).
 - **Payload hardening.** Entry count, value length, and nesting depth are bounded; credential-shaped keys are redacted before anything reaches BigQuery.
 - **Off the request thread.** BigQuery inserts and Discord posts run async — telemetry never adds latency to, or fails, the flow it observes.
 - **Layered rate limiting.** A generous per-IP budget on everything, tighter per-IP *and* per-credential budgets on ingest and on each BigQuery-backed read.
@@ -92,8 +92,8 @@ flowchart LR
 ### Clone
 
 ```bash
-git clone https://github.com/fal3n-4ngel/Monolith-API.git
-cd Monolith-API
+git clone https://github.com/fal3n-4ngel/Monolith.git
+cd Monolith
 ```
 
 ### Prerequisites

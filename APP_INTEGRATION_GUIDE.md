@@ -18,24 +18,29 @@ setup, no new Secret Manager entry.
 
 ---
 
-## Step 1 — Open an integration ticket
+## Step 1 — Open an integration ticket (or run the workflow)
 
-Open an **[App Integration Request](https://github.com/fal3n-4ngel/Monolith/issues/new?template=app-integration.yml)** issue (also tracked on **[GitHub Project Board 4](https://github.com/users/fal3n-4ngel/projects/4)**), stating:
+Open an **[App / Event Integration Request](https://github.com/fal3n-4ngel/Monolith/issues/new?template=app-integration.yml)** issue (also tracked on **[GitHub Project Board 4](https://github.com/users/fal3n-4ngel/projects/4)**), or run the **Register App or Events** (`register-app-or-event.yml`) workflow via **Actions → Run workflow**, stating:
 
 - **App id** — lowercase, dashes only, e.g. `task-app`. Becomes the `sourceApp` value and the
   BigQuery table prefix (`task_app_*`).
-- **Domains** — the groupings your events fall into, e.g. `tasks`, `projects`.
+- **Domain** — the grouping your events fall into, e.g. `tasks`, `projects`.
 - **Event names** — `UPPER_SNAKE_CASE`, unique across every app, e.g. `TASK_CREATED`,
   `TASK_COMPLETED`. Names ending `_CREATED/_ADDED/_LOGGED`, `_UPDATED/_CHANGED`,
   `_DELETED/_REMOVED` get their action inferred; anything else needs `:create|update|delete`.
-- **Read-back?** — whether the app should be able to `GET` its own history, and which
-  `reports.json` reports it may run (if any).
+- **Readback reports** *(optional)* — comma-separated `reports.json` report IDs the app may run
+  (e.g. `audit-log, daily-volume`). Setting this also gives the app a self-scoped read credential.
+
+When an owner or collaborator opens an `app-integration` issue (or runs the workflow manually),
+GitHub Actions runs `.github/scripts/register_app.py`, validates the registry tests, and opens
+the PR against `apps.json` automatically.
 
 ---
 
 ## Step 2 — One PR: add the app to `apps.json`
 
-Add a block to [`src/main/resources/apps.json`](src/main/resources/apps.json):
+Review the automated PR from Step 1, or add/update the block directly in
+[`src/main/resources/apps.json`](src/main/resources/apps.json):
 
 ```json
 {
@@ -84,14 +89,16 @@ and retried on the next boot rather than failing the deploy.
 ### Handing the app its key
 
 The bearer key is deterministic — `mono_k1_<base64url(HMAC-SHA256(MONOLITH_KEY_SEED, "monolith:client-key:v1:<app-id>"))>`
-— so there is nothing to look up after the merge. Compute it and give it to the app owner
-out-of-band:
+(unpadded URL-safe Base64) — so there is nothing to look up after the merge. Compute it from
+`MONOLITH_KEY_SEED` in Secret Manager and give it to the app owner out-of-band:
 
 ```bash
-./infra/derive-app-key.sh task-app          # reads MONOLITH_KEY_SEED from Secret Manager
-```
-```powershell
-.\infra\derive-app-key.ps1 task-app
+python3 -c '
+import base64, hashlib, hmac, subprocess
+seed = subprocess.check_output(["gcloud", "secrets", "versions", "access", "latest", "--secret=MONOLITH_KEY_SEED"], text=True).strip()
+digest = hmac.new(seed.encode(), b"monolith:client-key:v1:task-app", hashlib.sha256).digest()
+print("mono_k1_" + base64.urlsafe_b64encode(digest).rstrip(b"=").decode())
+'
 ```
 
 To pin a specific key instead of deriving one (a key already in the wild, a forced rotation),
@@ -201,3 +208,26 @@ Cross-app reads need a dedicated cross-app credential.
 - **No / bad key → `401`.** Reads for another app → `403`.
 - **`202 Accepted`** on ingest: validated and queued; the BigQuery write is off the request thread, not a durability guarantee.
 - Per-IP and per-credential rate limits apply to ingest and to each read independently.
+
+---
+
+## Direct BigQuery queries (operator)
+
+All `{app}_{domain}` tables in the `events` dataset share a 10-column schema (`event_id`,
+`source_app`, `local_user_id`, `event_type`, `action`, `entity_id`, `item_count`, `occurred_at`,
+`received_at`, `payload`), partitioned by `occurred_at` and clustered by `(local_user_id, event_type)`.
+`events.all_events` unions every registered table:
+
+```sql
+SELECT
+  domain,
+  event_type,
+  action,
+  entity_id,
+  item_count,
+  occurred_at,
+  payload
+FROM `portfolio-api-505006.events.all_events`
+WHERE local_user_id = 'YOUR_USER_ID'
+ORDER BY occurred_at DESC;
+```

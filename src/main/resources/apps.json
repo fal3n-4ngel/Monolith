@@ -24,7 +24,8 @@
           "EXPENSE_UPDATED",
           "EXPENSE_DELETED",
           "SALARY_UPDATED",
-          "SALARY_LOGGED"
+          "SALARY_LOGGED",
+          "SPLIT_SETTLED:update"
         ],
         "watchlist": [
           "WATCHLIST_ADDED",

@@ -47,7 +47,8 @@
         ],
         "friends": [
           "FRIEND_ADDED",
-          "FRIEND_REQUEST_ACCEPTED:update"
+          "FRIEND_REQUEST_ACCEPTED:update",
+          "FRIEND_REMOVED"
         ]
       }
     },

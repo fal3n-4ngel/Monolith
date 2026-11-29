@@ -5,22 +5,60 @@
       "id": "continuum-home",
       "readback": {
         "reports": [
-          "audit-log", "event-type-summary", "daily-volume", "user-activity", "deletions", "ingest-latency",
-          "expense-spend", "subscription-costs", "watchlist-churn", "investment-activity", "account-lifecycle"
+          "audit-log",
+          "event-type-summary",
+          "daily-volume",
+          "user-activity",
+          "deletions",
+          "ingest-latency",
+          "expense-spend",
+          "subscription-costs",
+          "watchlist-churn",
+          "investment-activity",
+          "account-lifecycle"
         ]
       },
       "events": {
-        "expenses": ["EXPENSE_CREATED", "EXPENSE_UPDATED", "EXPENSE_DELETED", "SALARY_UPDATED", "SALARY_LOGGED"],
-        "watchlist": ["WATCHLIST_ADDED", "WATCHLIST_UPDATED", "WATCHLIST_REMOVED"],
-        "investments": ["INVESTMENT_CREATED", "INVESTMENT_UPDATED", "INVESTMENT_DELETED"],
-        "subscriptions": ["SUBSCRIPTION_CREATED", "SUBSCRIPTION_UPDATED", "SUBSCRIPTION_DELETED"],
-        "account": ["USER_CREATED", "USER_DELETED"]
+        "expenses": [
+          "EXPENSE_CREATED",
+          "EXPENSE_UPDATED",
+          "EXPENSE_DELETED",
+          "SALARY_UPDATED",
+          "SALARY_LOGGED"
+        ],
+        "watchlist": [
+          "WATCHLIST_ADDED",
+          "WATCHLIST_UPDATED",
+          "WATCHLIST_REMOVED"
+        ],
+        "investments": [
+          "INVESTMENT_CREATED",
+          "INVESTMENT_UPDATED",
+          "INVESTMENT_DELETED"
+        ],
+        "subscriptions": [
+          "SUBSCRIPTION_CREATED",
+          "SUBSCRIPTION_UPDATED",
+          "SUBSCRIPTION_DELETED"
+        ],
+        "account": [
+          "USER_CREATED",
+          "USER_DELETED"
+        ],
+        "friends": [
+          "FRIEND_ADDED",
+          "FRIEND_REQUEST_ACCEPTED:update"
+        ]
       }
     },
     {
       "id": "monolith-dashboard",
       "events": {
-        "usage": ["REPORT_RUN", "MCP_QUERY", "WORKSPACE_SIGNIN"]
+        "usage": [
+          "REPORT_RUN",
+          "MCP_QUERY",
+          "WORKSPACE_SIGNIN"
+        ]
       }
     },
     {

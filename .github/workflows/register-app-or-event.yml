@@ -88,6 +88,7 @@ jobs:
           EOF
 
       - name: Validate registry
+        id: validate
         if: steps.update.outputs.changed == 'True'
         run: >
           mvn -B -q test
@@ -95,11 +96,13 @@ jobs:
           -Dsurefire.failIfNoSpecifiedTests=true
 
       - name: Create Pull Request
+        id: pr
         if: steps.update.outputs.changed == 'True'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           BRANCH="chore/register-${{ steps.update.outputs.app_id }}-${{ github.run_id }}"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$BRANCH"
@@ -112,13 +115,51 @@ jobs:
             BODY="${BODY}"$'\n\n'"Closes #${{ github.event.issue.number }}"
           fi
 
-          PR_URL=$(gh pr create \
+          if PR_URL=$(gh pr create \
             --title "chore(registry): register ${{ steps.update.outputs.app_id }} (${{ steps.update.outputs.domain }})" \
             --body "$BODY" \
             --base "${{ github.event.repository.default_branch }}" \
-            --head "$BRANCH")
-
-          echo "Created PR: $PR_URL"
-          if [ "${{ github.event_name }}" = "issues" ]; then
-            gh issue comment "${{ github.event.issue.number }}" --body "Opened PR to update \`apps.json\`: $PR_URL"
+            --head "$BRANCH"); then
+            echo "pr_url=$PR_URL" >> "$GITHUB_OUTPUT"
+            echo "Created PR: $PR_URL"
+            if [ "${{ github.event_name }}" = "issues" ]; then
+              gh issue comment "${{ github.event.issue.number }}" --body "Opened PR to update \`apps.json\`: $PR_URL"
+            fi
+          else
+            echo "manual_pr_url=${{ github.server_url }}/${{ github.repository }}/pull/new/${BRANCH}" >> "$GITHUB_OUTPUT"
+            exit 1
           fi
+
+      - name: Write workflow summary
+        if: always()
+        run: |
+          {
+            echo "## App / Event Registration Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Trigger** | \`${{ github.event_name }}\` |"
+            echo "| **App ID** | \`${{ steps.update.outputs.app_id || 'n/a' }}\` |"
+            echo "| **Domain** | \`${{ steps.update.outputs.domain || 'n/a' }}\` |"
+            echo "| **Changed \`apps.json\`** | \`${{ steps.update.outputs.changed || 'false' }}\` |"
+            echo "| **Update step** | \`${{ steps.update.outcome }}\` |"
+            echo "| **Registry tests** | \`${{ steps.validate.outcome }}\` |"
+            echo "| **PR creation** | \`${{ steps.pr.outcome }}\` |"
+            if [ -n "${{ steps.pr.outputs.branch }}" ]; then
+              echo "| **Branch** | \`${{ steps.pr.outputs.branch }}\` |"
+            fi
+            if [ -n "${{ steps.pr.outputs.pr_url }}" ]; then
+              echo "| **Pull Request** | ${{ steps.pr.outputs.pr_url }} |"
+            elif [ -n "${{ steps.pr.outputs.manual_pr_url }}" ]; then
+              echo "| **Open PR manually** | ${{ steps.pr.outputs.manual_pr_url }} |"
+            fi
+            echo ""
+            if [ "${{ steps.update.outputs.changed }}" = "False" ]; then
+              echo "No changes were needed in \`src/main/resources/apps.json\` (events/reports already registered)."
+            elif [ -n "$(git diff -- src/main/resources/apps.json)" ] || [ "${{ steps.pr.outcome }}" != "skipped" ]; then
+              echo "### \`apps.json\` diff"
+              echo '```diff'
+              git diff HEAD~1 -- src/main/resources/apps.json 2>/dev/null || git diff -- src/main/resources/apps.json || true
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

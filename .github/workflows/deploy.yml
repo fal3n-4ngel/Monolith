@@ -47,7 +47,20 @@ jobs:
           EOF
 
       - name: Run tests
+        id: verify
         run: mvn -B verify
+
+      - name: Write test summary
+        if: always()
+        run: |
+          {
+            echo "## Build & Test Summary"
+            echo ""
+            echo "| Check | Outcome |"
+            echo "| :--- | :--- |"
+            echo "| \`mvn -B verify\` | \`${{ steps.verify.outcome }}\` |"
+            echo "| **Ref** | \`${{ github.ref_name }}\` (\`${{ github.sha }}\`) |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     name: Deploy to Cloud Run
@@ -118,9 +131,11 @@ jobs:
             --set-secrets="API_KEY=API_KEY:latest,MONOLITH_KEY_SEED=MONOLITH_KEY_SEED:latest,DISCORD_WEBHOOK_URL=DISCORD_WEBHOOK_URL:latest"
 
       - name: Verify the new revision is serving
+        id: health
         run: |
           URL=$(gcloud run services describe ${{ env.SERVICE_NAME }} \
             --region ${{ env.REGION }} --format='value(status.url)')
+          echo "service_url=$URL" >> "$GITHUB_OUTPUT"
           for attempt in 1 2 3 4 5; do
             if curl --fail --silent --show-error --max-time 10 "${URL}/health"; then
               echo "Health check passed."
@@ -131,3 +146,19 @@ jobs:
           done
           echo "Deployed revision failed health checks."
           exit 1
+
+      - name: Write deploy summary
+        if: always()
+        run: |
+          {
+            echo "## Cloud Run Deploy Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| **Service** | \`${{ env.SERVICE_NAME }}\` (\`${{ env.REGION }}\`) |"
+            echo "| **Image** | \`${{ env.IMAGE_TAG }}\` |"
+            echo "| **Health check** | \`${{ steps.health.outcome }}\` |"
+            if [ -n "${{ steps.health.outputs.service_url }}" ]; then
+              echo "| **URL** | ${{ steps.health.outputs.service_url }} |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

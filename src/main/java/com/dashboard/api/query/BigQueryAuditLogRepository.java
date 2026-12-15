@@ -34,6 +34,7 @@ public class BigQueryAuditLogRepository {
 
     private static final Logger log = LoggerFactory.getLogger(BigQueryAuditLogRepository.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final PayloadDecryptor DECRYPTOR = new PayloadDecryptor();
 
     private final ObjectProvider<BigQuery> bigQueryProvider;
     private final AuditProperties props;
@@ -189,7 +190,7 @@ public class BigQueryAuditLogRepository {
             return null;
         }
         try {
-            return MAPPER.readTree(raw);
+            return DECRYPTOR.decryptIfEncrypted(MAPPER.readTree(raw), MAPPER);
         } catch (Exception e) {
             log.warn("[AuditLog] could not parse stored payload JSON; returning null: {}", e.getMessage());
             return null;

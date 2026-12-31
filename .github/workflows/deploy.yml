@@ -109,8 +109,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Deploy to Cloud Run
-        # MONOLITH_KEY_SEED (below) derives every app's API key — see ClientKeyMap. The secret
-        # must exist (`gcloud secrets create MONOLITH_KEY_SEED`) or this deploy fails.
+        # App API keys are stored as SHA-256 hashes in Firestore (managed via /admin/apps).
         # To pin a non-derived key for some app, create a MONOLITH_CLIENT_KEYS secret
         # ({"<app-id>":"<token>"}) and add MONOLITH_CLIENT_KEYS=MONOLITH_CLIENT_KEYS:latest below.
         run: |
@@ -128,7 +127,7 @@ jobs:
             --no-cpu-throttling \
             --timeout=30s \
             --set-env-vars="GCP_PROJECT_ID=${{ env.PROJECT_ID }},AUDIT_RATE_LIMIT_PER_MINUTE=120" \
-            --set-secrets="API_KEY=API_KEY:latest,MONOLITH_KEY_SEED=MONOLITH_KEY_SEED:latest,DISCORD_WEBHOOK_URL=DISCORD_WEBHOOK_URL:latest"
+            --set-secrets="API_KEY=API_KEY:latest,DISCORD_WEBHOOK_URL=DISCORD_WEBHOOK_URL:latest,DISCORD_ADMIN_URL=DISCORD_ADMIN_URL:latest,DISCORD_ALERT_URL=DISCORD_ALERT_URL:latest"
 
       - name: Verify the new revision is serving
         id: health

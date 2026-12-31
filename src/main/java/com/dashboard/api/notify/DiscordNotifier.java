@@ -33,7 +33,6 @@ public class DiscordNotifier {
     public static final int COLOR_GREEN = 0x22C55E;
     public static final int COLOR_AMBER = 0xF59E0B;
     public static final int COLOR_RED = 0xEF4444;
-    private static final int COLOR_MUTED_GRAY = 0x6B7280;
     private static final String ON_CALL_ROLE_ID = "1586390499860947045";
 
     private final String webhookUrl;
@@ -71,6 +70,10 @@ public class DiscordNotifier {
     @Async("discordExecutor")
     public void notifyDomainEvent(String eventType, String sourceApp, String table, String environment, String eventId) {
         if (webhookUrl.isBlank()) return;
+        String envClean = environment == null ? "" : environment.trim().toLowerCase();
+        if (!"production".equals(envClean) && !"prod".equals(envClean) && !"uat".equals(envClean)) {
+            return;
+        }
         try {
             sendWithBackoff(eventType, buildRequest(eventType, sourceApp, table, environment, eventId), Channel.EVENT);
         } catch (Exception e) {
@@ -206,18 +209,12 @@ public class DiscordNotifier {
             title = "📥 " + eventType;
             statusText = "PRODUCTION";
             username = "Monolith Events";
-        } else if ("uat".equalsIgnoreCase(envClean)) {
+        } else {
             color = COLOR_AMBER;
             title = "🚀 [UAT] " + eventType;
             statusText = "UAT";
             username = "Monolith Events [UAT]";
             description = "🚀 **UAT ENVIRONMENT** — Event emitted from UAT staging.";
-        } else {
-            color = COLOR_MUTED_GRAY;
-            title = "🧪 [TEST RUN] " + eventType;
-            statusText = "TEST RUN";
-            username = "Monolith Events [TEST RUN]";
-            description = "⚠️ **TEST RUN** — Event emitted from a local or test environment.";
         }
 
         Map<String, Object> embed = new LinkedHashMap<>();

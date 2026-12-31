@@ -51,19 +51,18 @@ class DiscordNotifierTest {
         notifier.notifyDomainEvent("EXPENSE_CREATED", "continuum-home", "t1", "uat", "e2");
         notifier.notifyDomainEvent("EXPENSE_CREATED", "continuum-home", "t1", "local", "e3");
 
-        assertThat(bodies).hasSize(3);
+        assertThat(bodies).hasSize(2);
         assertThat(bodies.get(0)).contains("PRODUCTION").contains("Monolith Events");
         assertThat(bodies.get(1)).contains("[UAT]").contains("UAT ENVIRONMENT");
-        assertThat(bodies.get(2)).contains("[TEST RUN]");
 
         // Trigger 429 rate-limit circuit breaker
         statusToReturn.set(429);
         notifier.notifyDomainEvent("EXPENSE_CREATED", "continuum-home", "t1", "production", "e4");
-        assertThat(bodies).hasSize(4);
+        assertThat(bodies).hasSize(3);
 
         // Subsequent call while muted should be skipped without hitting server
         statusToReturn.set(204);
         notifier.notifyDomainEvent("EXPENSE_CREATED", "continuum-home", "t1", "production", "e5");
-        assertThat(bodies).hasSize(4);
+        assertThat(bodies).hasSize(3);
     }
 }

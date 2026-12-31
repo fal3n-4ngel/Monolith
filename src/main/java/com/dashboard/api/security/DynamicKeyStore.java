@@ -67,8 +67,6 @@ public class DynamicKeyStore {
         String now = Instant.now().toString();
 
         StoredKey record = new StoredKey(keyId, appId, keyHash, prefix, now, false);
-        localFallback.put(keyHash, record);
-
         Firestore fs = firestore();
         if (fs != null) {
             try {
@@ -82,7 +80,10 @@ public class DynamicKeyStore {
                 fs.collection(COLLECTION).document(keyId).set(doc).get();
             } catch (Exception e) {
                 log.warn("[Keys] Failed to persist key for '{}' to Firestore (kept in memory): {}", appId, e.getMessage());
+                localFallback.put(keyHash, record);
             }
+        } else {
+            localFallback.put(keyHash, record);
         }
 
         invalidateCache();
@@ -102,8 +103,12 @@ public class DynamicKeyStore {
                         .get()
                         .get()
                         .getDocuments();
-                for (DocumentSnapshot doc : docs) {
-                    doc.getReference().update("revoked", true).get();
+                if (!docs.isEmpty()) {
+                    var batch = fs.batch();
+                    for (DocumentSnapshot doc : docs) {
+                        batch.update(doc.getReference(), "revoked", true);
+                    }
+                    batch.commit().get();
                 }
             } catch (Exception e) {
                 log.warn("[Keys] Failed to revoke Firestore keys for '{}': {}", appId, e.getMessage());
@@ -143,35 +148,39 @@ public class DynamicKeyStore {
 
     private Map<String, StoredKey> activeKeysByHash() {
         long now = System.currentTimeMillis();
-        if (now - cacheLoadedAt < CACHE_TTL_MS && !cachedByHash.isEmpty()) {
+        if (cacheLoadedAt > 0L && now - cacheLoadedAt < CACHE_TTL_MS) {
             return cachedByHash;
         }
-        Map<String, StoredKey> merged = new HashMap<>(localFallback);
         Firestore fs = firestore();
-        if (fs != null) {
-            try {
-                List<QueryDocumentSnapshot> docs = fs.collection(COLLECTION)
-                        .whereEqualTo("revoked", false)
-                        .get()
-                        .get()
-                        .getDocuments();
-                for (QueryDocumentSnapshot doc : docs) {
-                    String keyHash = doc.getString("keyHash");
-                    String appId = doc.getString("appId");
-                    if (keyHash != null && appId != null) {
-                        merged.put(keyHash, new StoredKey(
-                                doc.getId(),
-                                appId,
-                                keyHash,
-                                doc.getString("prefix"),
-                                doc.getString("createdAt"),
-                                Boolean.TRUE.equals(doc.getBoolean("revoked"))
-                        ));
-                    }
+        if (fs == null) {
+            cachedByHash = Map.copyOf(localFallback);
+            cacheLoadedAt = now;
+            return cachedByHash;
+        }
+        Map<String, StoredKey> merged = new HashMap<>();
+        try {
+            List<QueryDocumentSnapshot> docs = fs.collection(COLLECTION)
+                    .whereEqualTo("revoked", false)
+                    .get()
+                    .get()
+                    .getDocuments();
+            for (QueryDocumentSnapshot doc : docs) {
+                String keyHash = doc.getString("keyHash");
+                String appId = doc.getString("appId");
+                if (keyHash != null && appId != null) {
+                    merged.put(keyHash, new StoredKey(
+                            doc.getId(),
+                            appId,
+                            keyHash,
+                            doc.getString("prefix"),
+                            doc.getString("createdAt"),
+                            Boolean.TRUE.equals(doc.getBoolean("revoked"))
+                    ));
                 }
-            } catch (Exception e) {
-                log.debug("[Keys] Firestore key refresh skipped: {}", e.getMessage());
             }
+        } catch (Exception e) {
+            log.debug("[Keys] Firestore key refresh skipped: {}", e.getMessage());
+            merged.putAll(localFallback);
         }
         cachedByHash = Map.copyOf(merged);
         cacheLoadedAt = now;

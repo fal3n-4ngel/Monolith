@@ -141,7 +141,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         }
         try {
             GoogleIdToken idToken = googleVerifier.verify(token);
-            if (idToken == null) {
+            if (idToken == null || !Boolean.TRUE.equals(idToken.getPayload().getEmailVerified())) {
                 return null;
             }
             String email = idToken.getPayload().getEmail();

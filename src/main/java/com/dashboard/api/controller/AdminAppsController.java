@@ -9,6 +9,7 @@ import com.dashboard.api.security.DynamicKeyStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -81,7 +82,7 @@ public class AdminAppsController {
         AppRegistry.AppDefinition def;
         try {
             def = appRegistry.upsertDynamicApp(req.id(), req.events(), req.hasReadback(), req.readbackReports());
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | IllegalStateException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
 
@@ -123,7 +124,7 @@ public class AdminAppsController {
                     req != null && req.hasReadback(),
                     req != null ? req.readbackReports() : List.of()
             );
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | IllegalStateException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
 
@@ -174,6 +175,32 @@ public class AdminAppsController {
                 "apiKey", issued.plaintextToken(),
                 "keyPrefix", issued.prefix()
         );
+    }
+
+    @DeleteMapping("/{id}")
+    public Map<String, Object> delete(@AuthenticationPrincipal AuthenticatedClient client,
+                                      @PathVariable String id) {
+        requireAdmin(client);
+        boolean removed = appRegistry.deleteDynamicApp(id);
+        if (!removed) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "App not found: " + id);
+        }
+        keyStore.revokeKeysForApp(id.trim().toLowerCase());
+        provisioner.provision();
+
+        DiscordNotifier discord = discordProvider.getIfAvailable();
+        if (discord != null) {
+            discord.notifyAdminAction(
+                    "🗑️ App Removed",
+                    "Removed `" + id + "` and revoked its API keys.",
+                    DiscordNotifier.COLOR_RED,
+                    List.of(
+                            DiscordNotifier.embedField("App ID", id, true),
+                            DiscordNotifier.embedField("Executed By", client.name(), true)
+                    )
+            );
+        }
+        return Map.of("ok", true, "id", id);
     }
 
     private static void requireAdmin(AuthenticatedClient client) {

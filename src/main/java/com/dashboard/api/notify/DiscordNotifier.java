@@ -63,14 +63,16 @@ public class DiscordNotifier {
         }
     }
 
-    private volatile long mutedUntilMs = 0;
+    private volatile long eventMutedUntilMs = 0;
+    private volatile long adminMutedUntilMs = 0;
+    private volatile long alertMutedUntilMs = 0;
 
     /** Fire-and-forget event notification executed on a dedicated thread pool. */
     @Async("discordExecutor")
     public void notifyDomainEvent(String eventType, String sourceApp, String table, String environment, String eventId) {
         if (webhookUrl.isBlank()) return;
         try {
-            sendWithBackoff(eventType, buildRequest(eventType, sourceApp, table, environment, eventId));
+            sendWithBackoff(eventType, buildRequest(eventType, sourceApp, table, environment, eventId), Channel.EVENT);
         } catch (Exception e) {
             log.warn("[Discord] Could not build notification", e);
         }
@@ -96,7 +98,7 @@ public class DiscordNotifier {
             String body = MAPPER.writeValueAsString(Map.of(
                     "username", "Monolith Admin",
                     "embeds", List.of(embed)));
-            sendWithBackoff(title, postJson(adminWebhookUrl, body));
+            sendWithBackoff(title, postJson(adminWebhookUrl, body), Channel.ADMIN);
         } catch (Exception e) {
             log.warn("[Discord] Could not build admin notification", e);
         }
@@ -126,7 +128,7 @@ public class DiscordNotifier {
             payload.put("allowed_mentions", Map.of("roles", List.of(ON_CALL_ROLE_ID)));
             payload.put("embeds", List.of(embed));
 
-            sendWithBackoff(context, postJson(alertWebhookUrl, MAPPER.writeValueAsString(payload)));
+            sendWithBackoff(context, postJson(alertWebhookUrl, MAPPER.writeValueAsString(payload)), Channel.ALERT);
         } catch (Exception e) {
             log.warn("[Discord] Could not build alert notification", e);
         }
@@ -136,8 +138,15 @@ public class DiscordNotifier {
         return field(name, value, inline);
     }
 
-    private void sendWithBackoff(String label, HttpRequest request) {
-        if (System.currentTimeMillis() < mutedUntilMs) {
+    private enum Channel { EVENT, ADMIN, ALERT }
+
+    private void sendWithBackoff(String label, HttpRequest request, Channel channel) {
+        long mutedUntil = switch (channel) {
+            case EVENT -> eventMutedUntilMs;
+            case ADMIN -> adminMutedUntilMs;
+            case ALERT -> alertMutedUntilMs;
+        };
+        if (System.currentTimeMillis() < mutedUntil) {
             log.debug("[Discord] Notification skipped for {} — rate-limit circuit breaker active.", label);
             return;
         }
@@ -149,8 +158,13 @@ public class DiscordNotifier {
                     log.info("[Discord] Notified {} (attempt {})", label, attempt);
                     return;
                 } else if (response.statusCode() == 429) {
-                    mutedUntilMs = System.currentTimeMillis() + 60_000;
-                    log.warn("[Discord] Webhook rate-limited (429) for {}; muting for 60s", label);
+                    long until = System.currentTimeMillis() + 60_000;
+                    switch (channel) {
+                        case EVENT -> eventMutedUntilMs = until;
+                        case ADMIN -> adminMutedUntilMs = until;
+                        case ALERT -> alertMutedUntilMs = until;
+                    }
+                    log.warn("[Discord] Webhook rate-limited (429) for {}; muting {} for 60s", label, channel);
                     return;
                 } else {
                     log.warn("[Discord] Webhook returned {} for {}", response.statusCode(), label);

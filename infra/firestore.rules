@@ -1,0 +1,51 @@
+rules_version = '2';
+
+// ============================================================================
+// Monolith Cloud Firestore Security Rules
+// ============================================================================
+//
+// Architecture:
+//   Monolith uses Cloud Firestore exclusively as a server-side control plane
+//   accessed by `monolith-api` via the Google Cloud Firestore Server/Admin SDK
+//   (using IAM / Application Default Credentials, which bypasses Security Rules).
+//
+//   No browser, mobile, or client SDK should ever read or write any Firestore
+//   collection directly. Every collection and unmatched path is locked down
+//   with `allow read, write: if false;`.
+//
+// Collections:
+//   1. monolith_apps       - Registered apps, event catalogs, readback settings
+//   2. monolith_keys       - Hashed API keys (mono_k1_... SHA-256 hashes)
+//   3. monolith_users      - Dashboard user email -> { scope, role }
+//   4. monolith_encryption - Envelope-wrapped per-app encryption keys
+// ============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Registered apps, event catalogs, and readback settings
+    match /monolith_apps/{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hashed API keys (SHA-256 hashes of mono_k1_... keys)
+    match /monolith_keys/{document=**} {
+      allow read, write: if false;
+    }
+
+    // 3. Dashboard user RBAC mappings (email -> { scope, role })
+    match /monolith_users/{document=**} {
+      allow read, write: if false;
+    }
+
+    // 4. Envelope-wrapped per-app encryption keys
+    match /monolith_encryption/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Default-deny catch-all for any other collections or subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

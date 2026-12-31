@@ -62,7 +62,6 @@ public class DashboardUserStore {
         String now = Instant.now().toString();
 
         DashboardUser user = new DashboardUser(email, scope, role, now);
-        localFallback.put(email, user);
 
         Firestore fs = firestore();
         if (fs != null) {
@@ -75,7 +74,10 @@ public class DashboardUserStore {
                 fs.collection(COLLECTION).document(email).set(doc).get();
             } catch (Exception e) {
                 log.warn("[Users] Failed to persist '{}' to Firestore (kept in memory): {}", email, e.getMessage());
+                localFallback.put(email, user);
             }
+        } else {
+            localFallback.put(email, user);
         }
         cacheLoadedAt = 0L;
         return user;
@@ -99,32 +101,36 @@ public class DashboardUserStore {
 
     private Map<String, DashboardUser> allUsers() {
         long now = System.currentTimeMillis();
-        if (now - cacheLoadedAt < CACHE_TTL_MS && !cached.isEmpty()) {
+        if (cacheLoadedAt > 0L && now - cacheLoadedAt < CACHE_TTL_MS) {
             return cached;
         }
-        Map<String, DashboardUser> merged = new LinkedHashMap<>(localFallback);
         Firestore fs = firestore();
-        if (fs != null) {
-            try {
-                List<QueryDocumentSnapshot> docs = fs.collection(COLLECTION).get().get().getDocuments();
-                for (QueryDocumentSnapshot doc : docs) {
-                    String email = doc.getString("email");
-                    if (email == null || email.isBlank()) email = doc.getId();
-                    String scope = doc.getString("scope");
-                    String role = doc.getString("role");
-                    if (email != null && scope != null) {
-                        String norm = email.trim().toLowerCase(Locale.ROOT);
-                        merged.put(norm, new DashboardUser(
-                                norm,
-                                scope.trim(),
-                                normalizeRole(role),
-                                doc.getString("updatedAt")
-                        ));
-                    }
+        if (fs == null) {
+            cached = Map.copyOf(localFallback);
+            cacheLoadedAt = now;
+            return cached;
+        }
+        Map<String, DashboardUser> merged = new LinkedHashMap<>();
+        try {
+            List<QueryDocumentSnapshot> docs = fs.collection(COLLECTION).get().get().getDocuments();
+            for (QueryDocumentSnapshot doc : docs) {
+                String email = doc.getString("email");
+                if (email == null || email.isBlank()) email = doc.getId();
+                String scope = doc.getString("scope");
+                String role = doc.getString("role");
+                if (email != null && scope != null) {
+                    String norm = email.trim().toLowerCase(Locale.ROOT);
+                    merged.put(norm, new DashboardUser(
+                            norm,
+                            scope.trim(),
+                            normalizeRole(role),
+                            doc.getString("updatedAt")
+                    ));
                 }
-            } catch (Exception e) {
-                log.debug("[Users] Firestore user load skipped: {}", e.getMessage());
             }
+        } catch (Exception e) {
+            log.debug("[Users] Firestore user load skipped: {}", e.getMessage());
+            merged.putAll(localFallback);
         }
         cached = Map.copyOf(merged);
         cacheLoadedAt = now;

@@ -2,6 +2,7 @@ package com.dashboard.api.controller;
 
 import com.dashboard.api.dto.DomainEventDto;
 import com.dashboard.api.dto.DomainEventResponse;
+import com.dashboard.api.security.AuthenticatedClient;
 import com.dashboard.api.service.DomainEventService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -9,6 +10,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -42,8 +44,10 @@ public class DomainEventController {
                     off the request thread. Not a durability guarantee. Subject to per-IP rate limiting.""",
             security = @SecurityRequirement(name = "BearerAuth"))
     @PostMapping("/postback")
-    public ResponseEntity<DomainEventResponse> recordEvent(@Valid @RequestBody DomainEventDto payload) {
-        DomainEventResponse response = service.record(payload);
+    public ResponseEntity<DomainEventResponse> recordEvent(
+            @AuthenticationPrincipal AuthenticatedClient client,
+            @Valid @RequestBody DomainEventDto payload) {
+        DomainEventResponse response = service.record(client, payload);
 
         return "REJECTED".equals(response.status())
                 ? ResponseEntity.badRequest().body(response)

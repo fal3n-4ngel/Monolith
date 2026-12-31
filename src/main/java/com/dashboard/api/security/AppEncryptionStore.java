@@ -82,8 +82,9 @@ public class AppEncryptionStore {
                 : (existing != null ? existing.hkdfInfo() : null);
 
         AppEncryption updated = new AppEncryption(appId, nextSalt, nextInfo, List.copyOf(nextKeys));
-        localFallback.put(appId, updated);
-        persist(updated);
+        if (!persist(updated)) {
+            localFallback.put(appId, updated);
+        }
         cacheLoadedAt = 0L;
         return updated;
     }
@@ -98,14 +99,15 @@ public class AppEncryptionStore {
                 .filter(k -> !k.id().equals(keyId))
                 .toList();
         AppEncryption updated = new AppEncryption(appId, existing.hkdfSalt(), existing.hkdfInfo(), filtered);
-        localFallback.put(appId, updated);
-        persist(updated);
+        if (!persist(updated)) {
+            localFallback.put(appId, updated);
+        }
         cacheLoadedAt = 0L;
     }
 
-    private void persist(AppEncryption cfg) {
+    private boolean persist(AppEncryption cfg) {
         Firestore fs = firestore();
-        if (fs == null) return;
+        if (fs == null) return false;
         try {
             Map<String, Object> doc = new LinkedHashMap<>();
             doc.put("appId", cfg.appId());
@@ -122,48 +124,54 @@ public class AppEncryptionStore {
             }
             doc.put("wrappedKeys", keyList);
             fs.collection(COLLECTION).document(cfg.appId()).set(doc).get();
+            return true;
         } catch (Exception e) {
             log.warn("[Encryption] Failed to persist keys for '{}' to Firestore: {}", cfg.appId(), e.getMessage());
+            return false;
         }
     }
 
     private Map<String, AppEncryption> allConfigs() {
         long now = System.currentTimeMillis();
-        if (now - cacheLoadedAt < CACHE_TTL_MS && !cached.isEmpty()) {
+        if (cacheLoadedAt > 0L && now - cacheLoadedAt < CACHE_TTL_MS) {
             return cached;
         }
-        Map<String, AppEncryption> merged = new LinkedHashMap<>(localFallback);
         Firestore fs = firestore();
-        if (fs != null) {
-            try {
-                List<QueryDocumentSnapshot> docs = fs.collection(COLLECTION).get().get().getDocuments();
-                for (QueryDocumentSnapshot doc : docs) {
-                    String appId = doc.getString("appId");
-                    if (appId == null || appId.isBlank()) appId = doc.getId();
-                    List<WrappedKey> keys = new ArrayList<>();
-                    Object rawKeys = doc.get("wrappedKeys");
-                    if (rawKeys instanceof List<?> list) {
-                        for (Object item : list) {
-                            if (item instanceof Map<?, ?> m) {
-                                keys.add(new WrappedKey(
-                                        String.valueOf(m.get("id")),
-                                        String.valueOf(m.get("label")),
-                                        String.valueOf(m.get("wrappedSecret")),
-                                        m.get("createdAt") != null ? String.valueOf(m.get("createdAt")) : ""
-                                ));
-                            }
+        if (fs == null) {
+            cached = Map.copyOf(localFallback);
+            cacheLoadedAt = now;
+            return cached;
+        }
+        Map<String, AppEncryption> merged = new LinkedHashMap<>();
+        try {
+            List<QueryDocumentSnapshot> docs = fs.collection(COLLECTION).get().get().getDocuments();
+            for (QueryDocumentSnapshot doc : docs) {
+                String appId = doc.getString("appId");
+                if (appId == null || appId.isBlank()) appId = doc.getId();
+                List<WrappedKey> keys = new ArrayList<>();
+                Object rawKeys = doc.get("wrappedKeys");
+                if (rawKeys instanceof List<?> list) {
+                    for (Object item : list) {
+                        if (item instanceof Map<?, ?> m) {
+                            keys.add(new WrappedKey(
+                                    String.valueOf(m.get("id")),
+                                    String.valueOf(m.get("label")),
+                                    String.valueOf(m.get("wrappedSecret")),
+                                    m.get("createdAt") != null ? String.valueOf(m.get("createdAt")) : ""
+                            ));
                         }
                     }
-                    merged.put(appId.toLowerCase(Locale.ROOT), new AppEncryption(
-                            appId.toLowerCase(Locale.ROOT),
-                            doc.getString("hkdfSalt"),
-                            doc.getString("hkdfInfo"),
-                            List.copyOf(keys)
-                    ));
                 }
-            } catch (Exception e) {
-                log.debug("[Encryption] Firestore load skipped: {}", e.getMessage());
+                merged.put(appId.toLowerCase(Locale.ROOT), new AppEncryption(
+                        appId.toLowerCase(Locale.ROOT),
+                        doc.getString("hkdfSalt"),
+                        doc.getString("hkdfInfo"),
+                        List.copyOf(keys)
+                ));
             }
+        } catch (Exception e) {
+            log.debug("[Encryption] Firestore load skipped: {}", e.getMessage());
+            merged.putAll(localFallback);
         }
         cached = Map.copyOf(merged);
         cacheLoadedAt = now;

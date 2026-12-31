@@ -199,6 +199,28 @@ public class AppRegistry {
         return def;
     }
 
+    /** Removes a dynamically registered app from memory and Firestore (when available). */
+    public synchronized boolean deleteDynamicApp(String rawId) {
+        if (rawId == null || rawId.isBlank()) return false;
+        String id = rawId.trim().toLowerCase(Locale.ROOT);
+        if (!snapshot.byId().containsKey(id)) return false;
+
+        Map<String, AppDefinition> next = new LinkedHashMap<>(snapshot.byId());
+        next.remove(id);
+        snapshot = toSnapshot(List.copyOf(next.values()));
+
+        Firestore fs = firestore();
+        if (fs != null) {
+            try {
+                fs.collection(FIRESTORE_COLLECTION).document(id).delete().get();
+            } catch (Exception e) {
+                log.warn("[Apps] Failed to delete app '{}' from Firestore: {}", id, e.getMessage());
+            }
+        }
+        log.info("[Apps] Deleted app '{}'", id);
+        return true;
+    }
+
     private void loadFromFirestore(Map<String, AppDefinition> target) {
         Firestore fs = firestore();
         if (fs == null) return;

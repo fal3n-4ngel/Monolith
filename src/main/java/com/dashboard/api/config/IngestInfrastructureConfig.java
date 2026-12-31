@@ -24,9 +24,9 @@ public class IngestInfrastructureConfig {
     @Bean("bigqueryExecutor")
     TaskExecutor bigqueryExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(1);
-        executor.setMaxPoolSize(2);
-        executor.setQueueCapacity(200);
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(8);
+        executor.setQueueCapacity(500);
         executor.setThreadNamePrefix("ingest-bq-");
         executor.setRejectedExecutionHandler(discardAndLog("bigqueryExecutor"));
         executor.setWaitForTasksToCompleteOnShutdown(true);

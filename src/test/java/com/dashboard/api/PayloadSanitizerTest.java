@@ -54,6 +54,17 @@ class PayloadSanitizerTest {
     }
 
     @Test
+    void preservesEncryptedCiphertextBeyondStandardValueLimit() {
+        String ciphertext = "v2:" + "a".repeat(24) + ":" + "b".repeat(32) + ":" + "c".repeat(1200);
+        Map<String, Object> result = SANITIZER.sanitize(Map.of(
+                "encrypted", ciphertext,
+                "note", "x".repeat(100)));
+
+        assertThat(result.get("encrypted")).isEqualTo(ciphertext);
+        assertThat((String) result.get("note")).hasSize(11).endsWith("…");
+    }
+
+    @Test
     void nullAndEmptyInputCollapseToAnEmptyMap() {
         assertThat(SANITIZER.sanitize(null)).isEmpty();
         assertThat(SANITIZER.sanitize(Map.of())).isEmpty();

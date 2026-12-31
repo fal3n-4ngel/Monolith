@@ -25,6 +25,7 @@ public class PayloadSanitizer {
     );
 
     private static final String REDACTED = "[REDACTED]";
+    private static final int MAX_ENCRYPTED_VALUE_LENGTH = 16_384;
 
     private final AuditProperties props;
 
@@ -53,7 +54,10 @@ public class PayloadSanitizer {
                 break;
             }
             String key = truncate(entry.getKey(), 128);
-            out.put(key, isRedacted(key) ? REDACTED : sanitizeValue(entry.getValue(), depth));
+            int maxLen = "encrypted".equals(key)
+                    ? Math.max(props.maxValueLength(), MAX_ENCRYPTED_VALUE_LENGTH)
+                    : props.maxValueLength();
+            out.put(key, isRedacted(key) ? REDACTED : sanitizeValue(entry.getValue(), depth, maxLen));
             kept++;
         }
         if (truncated) {
@@ -63,17 +67,17 @@ public class PayloadSanitizer {
     }
 
     @SuppressWarnings("unchecked")
-    private Object sanitizeValue(Object value, int depth) {
+    private Object sanitizeValue(Object value, int depth, int maxLen) {
         return switch (value) {
             case null -> null;
-            case String s -> truncate(s, props.maxValueLength());
+            case String s -> truncate(s, maxLen);
             case Number n -> n;
             case Boolean b -> b;
             case Map<?, ?> m -> depth + 1 >= props.maxMapDepth()
                     ? REDACTED + "(depth)"
                     : sanitizeMap((Map<String, Object>) m, depth + 1);
             case Iterable<?> it -> sanitizeList(it, depth);
-            default -> truncate(value.toString(), props.maxValueLength());
+            default -> truncate(value.toString(), maxLen);
         };
     }
 
@@ -83,7 +87,7 @@ public class PayloadSanitizer {
             if (out.size() >= props.maxMapEntries()) {
                 break;
             }
-            out.add(sanitizeValue(item, depth + 1));
+            out.add(sanitizeValue(item, depth + 1, props.maxValueLength()));
         }
         return out;
     }

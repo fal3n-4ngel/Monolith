@@ -118,7 +118,7 @@ Local config lives in `.env` (git-ignored); the full variable list is on the doc
 ## Security Model
 
 - **Fails closed.** No key configured → every authenticated request is rejected, loudly, at startup.
-- **No per-app secrets.** Every app's key is an HMAC of its id under one root seed (`MONOLITH_KEY_SEED`), recomputed at auth time — nothing stored. An optional `MONOLITH_CLIENT_KEYS` secret can pin a non-derived key; nothing uses it today. Onboarding adds no Secret Manager entry or version.
+- **Firestore-managed per-app keys & RBAC.** Per-app `mono_k1_...` API keys are issued and rotated via `/api/v1/admin/apps` and stored as SHA-256 hashes in Firestore (`monolith_keys`), alongside dynamic app allowlists (`monolith_apps`), dashboard user roles (`monolith_users`), and envelope-wrapped payload encryption keys (`monolith_encryption`). An optional `MONOLITH_CLIENT_KEYS` secret can pin static keys for bootstrap/override. Onboarding adds no Secret Manager entry or version.
 - **Header-only credentials**, compared in constant time. There is no `?key=` query fallback — that leaked into request logs and downstream `Referer` headers.
 - **Per-app read isolation.** `source_app` is set from the authenticated credential, not a request parameter; asking for another app is a `403`.
 - **Structure, not content.** Payloads carry amounts, categories, and IDs — not free-text personal data — and are sanitised on the request thread before leaving it.

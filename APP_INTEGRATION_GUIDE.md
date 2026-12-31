@@ -1,113 +1,65 @@
 # 🚀 Monolith Application Integration Guide
 
 How to connect a new application to Monolith's server-to-server event ingest and its BigQuery
-warehouse. Onboarding is **one file change and a merge** — no Java edits, no manual BigQuery
-setup, no new Secret Manager entry.
+warehouse. Onboarding is **self-service from the Manage Apps UI (`/apps`)** — no Java edits,
+no PR required, no manual BigQuery setup, and no new Secret Manager entry.
 
 ---
 
 ## Integration at a glance
 
 ```
-[ 1. Ticket ]  ──►  [ 2. One PR: a block in apps.json ]  ──►  [ 3. Merge ]  ──►  [ 4. Wire up the postback ]
- app id + events        adds the app to the allowlist          CI deploys;         non-blocking POST from
-                        (+ optional reports.json block)        tables + view +      your backend
-                                                               API key auto-
-                                                               provision on boot
+[ 1. Register in /apps ] ──► [ 2. Assign Roles & Keys ] ──► [ 3. Wire Postback / Copy Agent Prompt ]
+ app id + domains/events       per-app RBAC + optional         non-blocking POST from your backend
+ + instant mono_k1_ key        envelope encryption key         (or paste the generated prompt to your agent)
+ + sync BigQuery tables
 ```
 
 ---
 
-## Step 1 — Open an integration ticket (or run the workflow)
+## Step 1 — Register the app in `/apps` (or via Admin API)
 
-Open an **[App / Event Integration Request](https://github.com/fal3n-4ngel/Monolith/issues/new?template=app-integration.yml)** issue (also tracked on **[GitHub Project Board 4](https://github.com/users/fal3n-4ngel/projects/4)**), or run the **Register App or Events** (`register-app-or-event.yml`) workflow via **Actions → Run workflow**, stating:
+Open **[Manage Apps](https://monolith.adithyakrishnan.com/apps)** (Admin role required) and submit:
 
 - **App id** — lowercase, dashes only, e.g. `task-app`. Becomes the `sourceApp` value and the
   BigQuery table prefix (`task_app_*`).
-- **Domain** — the grouping your events fall into, e.g. `tasks`, `projects`.
-- **Event names** — `UPPER_SNAKE_CASE`, unique across every app, e.g. `TASK_CREATED`,
+- **Domains & Event names** — `UPPER_SNAKE_CASE`, unique across every app, e.g. `TASK_CREATED`,
   `TASK_COMPLETED`. Names ending `_CREATED/_ADDED/_LOGGED`, `_UPDATED/_CHANGED`,
   `_DELETED/_REMOVED` get their action inferred; anything else needs `:create|update|delete`.
-- **Readback reports** *(optional)* — comma-separated `reports.json` report IDs the app may run
-  (e.g. `audit-log, daily-volume`). Setting this also gives the app a self-scoped read credential.
+- **Readback reports** *(optional)* — enable readback reports if the app needs to query its own
+  BigQuery reports.
 
-When an owner or collaborator opens an `app-integration` issue (or runs the workflow manually),
-GitHub Actions runs `.github/scripts/register_app.py`, validates the registry tests, and opens
-the PR against `apps.json` automatically.
-
----
-
-## Step 2 — One PR: add the app to `apps.json`
-
-Review the automated PR from Step 1, or add/update the block directly in
-[`src/main/resources/apps.json`](src/main/resources/apps.json):
-
-```json
-{
-  "id": "task-app",
-  "readback": { "reports": ["audit-log"] },
-  "events": {
-    "tasks":    ["TASK_CREATED", "TASK_UPDATED", "TASK_COMPLETED:update", "TASK_DELETED"],
-    "projects": ["PROJECT_CREATED", "PROJECT_ARCHIVED"]
-  }
-}
-```
-
-- Omit `readback` entirely if the app only writes.
-- To pin domain-specific reports to this app, add them to
-  [`reports.json`](src/main/resources/reports.json) with `"tags": ["task-app"]` in the same PR.
-
-### What CI checks on the PR
-
-The **Validate registries** workflow runs on any PR touching `apps.json` / `clients.json` /
-`reports.json` (or the registry code) and fails on:
-
-- malformed JSON;
-- a bad app id, a duplicate or suffix-less event name, an event name already used by another app;
-- a report `tag` that isn't a registered app;
-- a `readback.reports` (or `clients.json` `reports`) id that doesn't exist in `reports.json`;
-- an app allotted a report tagged for a *different* app (it could never run it).
-
-The full `mvn verify` in the deploy workflow is still the merge gate; this is the fast signal.
-
----
-
-## Step 3 — Merge
-
-CI runs the suite, builds the image, and deploys to Cloud Run. On the new revision's first boot:
+When saved (`POST /api/v1/admin/apps`), `monolith-api`:
 
 | What | Where | Result |
 | :--- | :--- | :--- |
-| **BigQuery tables** | `BigQuerySchemaProvisioner` | `task_app_tasks`, `task_app_projects` created (`CREATE TABLE IF NOT EXISTS`), partitioned by day, clustered on `(local_user_id, event_type)`. |
-| **`all_events` view** | same | Rebuilt (`CREATE OR REPLACE VIEW`) to union the new tables, so read-back and reports see them immediately. |
-| **API key** | `ClientKeyMap` | Derived from the app id and the `MONOLITH_KEY_SEED` secret — no Secret Manager change. |
-| **Read credential** | `ClientRegistry` | If `readback` was set, a self-scoped credential named `task-app` is synthesized automatically. |
+| **App Allowlist** | `AppRegistry` + Firestore (`monolith_apps`) | Merges with the baseline `src/main/resources/apps.json` and takes effect immediately. |
+| **BigQuery tables** | `BigQuerySchemaProvisioner.provisionSync()` | `task_app_<domain>` tables created synchronously (`CREATE TABLE IF NOT EXISTS`), partitioned by day, clustered on `(local_user_id, event_type)`. |
+| **`all_events` view** | same | Rebuilt (`CREATE OR REPLACE VIEW`) to union the new tables immediately. |
+| **API key** | `DynamicKeyStore` + Firestore (`monolith_keys`) | Issues a one-time `mono_k1_...` bearer token and stores only its SHA-256 hash in Firestore. |
 
-Provisioning is idempotent and fail-soft: a re-run is a no-op, and a BigQuery hiccup is logged
-and retried on the next boot rather than failing the deploy.
+> **Copy the `mono_k1_...` key immediately** from the banner in `/apps` and store it in your app's
+> secret manager / `.env` as `MONOLITH_API_KEY`. You can rotate it anytime in `/apps` (requires typing the `app-id` to confirm).
 
-### Handing the app its key
+---
 
-The bearer key is deterministic — `mono_k1_<base64url(HMAC-SHA256(MONOLITH_KEY_SEED, "monolith:client-key:v1:<app-id>"))>`
-(unpadded URL-safe Base64) — so there is nothing to look up after the merge. Compute it from
-`MONOLITH_KEY_SEED` in Secret Manager and give it to the app owner out-of-band:
+## Step 2 — Assign user roles & optional payload encryption
 
-```bash
-python3 -c '
-import base64, hashlib, hmac, subprocess
-seed = subprocess.check_output(["gcloud", "secrets", "versions", "access", "latest", "--secret=MONOLITH_KEY_SEED"], text=True).strip()
-digest = hmac.new(seed.encode(), b"monolith:client-key:v1:task-app", hashlib.sha256).digest()
-print("mono_k1_" + base64.urlsafe_b64encode(digest).rstrip(b"=").decode())
-'
-```
+In **`/apps`**:
 
-To pin a specific key instead of deriving one (a key already in the wild, a forced rotation),
-create a `MONOLITH_CLIENT_KEYS` secret — `{"<app-id>": "<token>"}` — and add
-`MONOLITH_CLIENT_KEYS=MONOLITH_CLIENT_KEYS:latest` to `deploy.yml`'s `--set-secrets`. An explicit
-entry always wins over derivation. Nothing uses this today; every app's key is derived.
+1. **Assign Google users** to your app scope (`task-app` or `all`) with a role:
+   - `viewer` — audit metadata only (`payload.encrypted` remains locked)
+   - `elevated_viewer` — decrypts payloads, runs BigQuery reports, exports CSV
+   - `admin` — full access to manage apps, keys, and roles
+2. **Add payload encryption keys** *(optional)* via the app's **Lock** drawer if your app encrypts
+   sensitive payloads before sending. Secrets are envelope-wrapped with `MONOLITH_MASTER_KEK` and
+   stored in Firestore (`monolith_encryption`).
 
-> First-time setup only: the `MONOLITH_KEY_SEED` secret must exist
-> (`gcloud secrets create MONOLITH_KEY_SEED`) and be listed in `deploy.yml`'s `--set-secrets`.
+---
+
+## Step 3 — Copy the AI Agent Prompt (or wire manually)
+
+In `/apps` (the issued-key banner or the ✨ icon on any app row) or in `/docs` (**Step 4 · Copy-Paste AI Agent Prompt**), click **Copy Agent Prompt** and paste it into your AI coding agent to generate the non-blocking postback dispatcher automatically.
 
 ---
 

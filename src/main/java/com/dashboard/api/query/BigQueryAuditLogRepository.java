@@ -3,6 +3,7 @@ package com.dashboard.api.query;
 import com.dashboard.api.config.AuditProperties;
 import com.dashboard.api.dto.AuditLogEntry;
 import com.dashboard.api.events.AppRef;
+import com.dashboard.api.notify.DiscordNotifier;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.cloud.bigquery.BigQuery;
@@ -16,6 +17,7 @@ import com.google.cloud.bigquery.TableResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -34,18 +36,27 @@ public class BigQueryAuditLogRepository {
 
     private static final Logger log = LoggerFactory.getLogger(BigQueryAuditLogRepository.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final PayloadDecryptor DECRYPTOR = new PayloadDecryptor();
 
     private final ObjectProvider<BigQuery> bigQueryProvider;
     private final AuditProperties props;
     private final String projectId;
+    private final ObjectProvider<DiscordNotifier> discordProvider;
 
     public BigQueryAuditLogRepository(ObjectProvider<BigQuery> bigQueryProvider,
                                      AuditProperties props,
                                      @Value("${dashboard.gcp.project-id:}") String projectId) {
+        this(bigQueryProvider, props, projectId, null);
+    }
+
+    @Autowired
+    public BigQueryAuditLogRepository(ObjectProvider<BigQuery> bigQueryProvider,
+                                     AuditProperties props,
+                                     @Value("${dashboard.gcp.project-id:}") String projectId,
+                                     ObjectProvider<DiscordNotifier> discordProvider) {
         this.bigQueryProvider = bigQueryProvider;
         this.props = props;
         this.projectId = projectId == null ? "" : projectId.trim();
+        this.discordProvider = discordProvider;
     }
 
     /** Already-scoped criteria; {@code sourceApp} empty means every app. */
@@ -152,9 +163,11 @@ public class BigQueryAuditLogRepository {
                         "query would scan too much data — narrow the time range or add filters");
             }
             log.error("[AuditLog] BigQuery read failed", e);
+            alert("BigQuery Audit Read Failed", e.getMessage());
             throw new AuditBackendUnavailableException("audit query backend error");
         } catch (RuntimeException e) {
             log.error("[AuditLog] audit read failed", e);
+            alert("Audit Read Failed", e.getMessage());
             throw new AuditBackendUnavailableException("audit query backend error");
         }
     }
@@ -190,10 +203,18 @@ public class BigQueryAuditLogRepository {
             return null;
         }
         try {
-            return DECRYPTOR.decryptIfEncrypted(MAPPER.readTree(raw), MAPPER);
+            return MAPPER.readTree(raw);
         } catch (Exception e) {
             log.warn("[AuditLog] could not parse stored payload JSON; returning null: {}", e.getMessage());
             return null;
+        }
+    }
+
+    private void alert(String context, String message) {
+        if (discordProvider == null) return;
+        DiscordNotifier discord = discordProvider.getIfAvailable();
+        if (discord != null) {
+            discord.notifyAlert("SEV-1", context, message, "view=" + viewRef(), "monolith-api");
         }
     }
 

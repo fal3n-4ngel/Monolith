@@ -2,8 +2,12 @@ package com.dashboard.api.events;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.cloud.firestore.Firestore;
+import com.google.cloud.firestore.QueryDocumentSnapshot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
@@ -67,13 +71,31 @@ public class AppRegistry {
                                 boolean hasReadback, List<String> readbackReports) {
     }
 
-    private final List<AppDefinition> apps;
-    private final Map<String, AppDefinition> byId;
-    private final Map<String, EventRef> eventsByName;
+    private record Snapshot(List<AppDefinition> apps, Map<String, AppDefinition> byId,
+                            Map<String, EventRef> eventsByName) {
+    }
+
+    private static final String FIRESTORE_COLLECTION = "monolith_apps";
+
+    private final ObjectProvider<Firestore> firestoreProvider;
+    private final boolean firestoreEnabled;
+    private volatile Snapshot snapshot;
 
     public AppRegistry(ResourceLoader resourceLoader,
                        ObjectMapper objectMapper,
-                       @Value("${monolith.apps-file:classpath:apps.json}") String location) {
+                       String location) {
+        this(resourceLoader, objectMapper, null, location, false);
+    }
+
+    @Autowired
+    public AppRegistry(ResourceLoader resourceLoader,
+                       ObjectMapper objectMapper,
+                       ObjectProvider<Firestore> firestoreProvider,
+                       @Value("${monolith.apps-file:classpath:apps.json}") String location,
+                       @Value("${monolith.firestore-enabled:true}") boolean firestoreEnabled) {
+        this.firestoreProvider = firestoreProvider;
+        this.firestoreEnabled = firestoreEnabled;
+
         Resource resource = resourceLoader.getResource(location);
         if (!resource.exists()) {
             throw new IllegalStateException("App registry not found at '" + location + "'");
@@ -85,33 +107,30 @@ public class AppRegistry {
             throw new IllegalStateException("Could not read app registry at '" + location + "'", e);
         }
 
-        this.apps = build(raw);
-        this.byId = new LinkedHashMap<>();
-        this.eventsByName = new LinkedHashMap<>();
-        for (AppDefinition app : apps) {
-            byId.put(app.id(), app);
-            for (List<EventRef> events : app.eventsByDomain().values()) {
-                for (EventRef event : events) {
-                    eventsByName.put(event.name(), event);
-                }
-            }
+        List<AppDefinition> baseApps = build(raw);
+        Map<String, AppDefinition> merged = new LinkedHashMap<>();
+        for (AppDefinition app : baseApps) {
+            merged.put(app.id(), app);
         }
-        log.info("[Apps] Loaded {} app(s), {} event type(s) from '{}'", apps.size(), eventsByName.size(), location);
+        loadFromFirestore(merged);
+        this.snapshot = toSnapshot(List.copyOf(merged.values()));
+        log.info("[Apps] Loaded {} app(s), {} event type(s) from '{}' (firestore={})",
+                snapshot.apps().size(), snapshot.eventsByName().size(), location, firestoreEnabled);
     }
 
     public List<AppDefinition> apps() {
-        return apps;
+        return snapshot.apps();
     }
 
     public List<String> appIds() {
-        return apps.stream().map(AppDefinition::id).toList();
+        return snapshot.apps().stream().map(AppDefinition::id).toList();
     }
 
     public Optional<AppRef> resolveApp(String rawId) {
         if (rawId == null || rawId.isBlank()) {
             return Optional.empty();
         }
-        AppDefinition app = byId.get(rawId.trim().toLowerCase(Locale.ROOT));
+        AppDefinition app = snapshot.byId().get(rawId.trim().toLowerCase(Locale.ROOT));
         return app == null ? Optional.empty() : Optional.of(new AppRef(app.id()));
     }
 
@@ -120,7 +139,7 @@ public class AppRegistry {
         if (appId == null || rawEventName == null) {
             return Optional.empty();
         }
-        AppDefinition app = byId.get(appId.trim().toLowerCase(Locale.ROOT));
+        AppDefinition app = snapshot.byId().get(appId.trim().toLowerCase(Locale.ROOT));
         if (app == null) {
             return Optional.empty();
         }
@@ -136,16 +155,132 @@ public class AppRegistry {
         if (rawEventName == null || rawEventName.isBlank()) {
             return Optional.empty();
         }
-        return Optional.ofNullable(eventsByName.get(rawEventName.trim().toUpperCase(Locale.ROOT)));
+        return Optional.ofNullable(snapshot.eventsByName().get(rawEventName.trim().toUpperCase(Locale.ROOT)));
     }
 
     /** Every distinct domain name — the allowlist for the {@code ?domain=} read filter. */
     public Set<String> domains() {
         Set<String> all = new LinkedHashSet<>();
-        for (AppDefinition app : apps) {
+        for (AppDefinition app : snapshot.apps()) {
             all.addAll(app.eventsByDomain().keySet());
         }
         return all;
+    }
+
+    /** Dynamically registers or updates an app in memory and in Firestore (when available). */
+    public synchronized AppDefinition upsertDynamicApp(String rawId,
+                                                       Map<String, List<String>> rawEvents,
+                                                       boolean hasReadback,
+                                                       List<String> readbackReports) {
+        AppDefinition def = parseSingleApp(new RawApp(
+                rawId,
+                hasReadback ? new RawReadback(readbackReports) : null,
+                rawEvents == null ? Map.of() : rawEvents
+        ));
+
+        Map<String, AppDefinition> next = new LinkedHashMap<>(snapshot.byId());
+        next.put(def.id(), def);
+        snapshot = toSnapshot(List.copyOf(next.values()));
+
+        Firestore fs = firestore();
+        if (fs != null) {
+            try {
+                Map<String, Object> doc = new LinkedHashMap<>();
+                doc.put("id", def.id());
+                doc.put("events", rawEvents == null ? Map.of() : rawEvents);
+                doc.put("hasReadback", hasReadback);
+                doc.put("readbackReports", readbackReports == null ? List.of() : readbackReports);
+                fs.collection(FIRESTORE_COLLECTION).document(def.id()).set(doc).get();
+            } catch (Exception e) {
+                log.warn("[Apps] Failed to persist app '{}' to Firestore (active in memory): {}", def.id(), e.getMessage());
+            }
+        }
+        log.info("[Apps] Registered/updated dynamic app '{}' ({} domains)", def.id(), def.eventsByDomain().size());
+        return def;
+    }
+
+    private void loadFromFirestore(Map<String, AppDefinition> target) {
+        Firestore fs = firestore();
+        if (fs == null) return;
+        try {
+            List<QueryDocumentSnapshot> docs = fs.collection(FIRESTORE_COLLECTION).get().get().getDocuments();
+            for (QueryDocumentSnapshot doc : docs) {
+                String id = doc.getString("id");
+                if (id == null || id.isBlank()) id = doc.getId();
+                Object rawEventsObj = doc.get("events");
+                Map<String, List<String>> rawEvents = new LinkedHashMap<>();
+                if (rawEventsObj instanceof Map<?, ?> map) {
+                    for (Map.Entry<?, ?> entry : map.entrySet()) {
+                        if (entry.getKey() != null && entry.getValue() instanceof List<?> list) {
+                            List<String> vals = list.stream().map(String::valueOf).toList();
+                            rawEvents.put(String.valueOf(entry.getKey()), vals);
+                        }
+                    }
+                }
+                boolean hasReadback = Boolean.TRUE.equals(doc.getBoolean("hasReadback"));
+                Object reportsObj = doc.get("readbackReports");
+                List<String> reports = reportsObj instanceof List<?> l
+                        ? l.stream().map(String::valueOf).toList()
+                        : List.of();
+                try {
+                    AppDefinition def = parseSingleApp(new RawApp(id, hasReadback ? new RawReadback(reports) : null, rawEvents));
+                    target.put(def.id(), def);
+                } catch (Exception ex) {
+                    log.warn("[Apps] Skipping invalid Firestore app '{}': {}", id, ex.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            log.debug("[Apps] Firestore app load skipped: {}", e.getMessage());
+        }
+    }
+
+    private Firestore firestore() {
+        if (!firestoreEnabled || firestoreProvider == null) return null;
+        try {
+            return firestoreProvider.getIfAvailable();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static Snapshot toSnapshot(List<AppDefinition> appList) {
+        Map<String, AppDefinition> byId = new LinkedHashMap<>();
+        Map<String, EventRef> eventsByName = new LinkedHashMap<>();
+        for (AppDefinition app : appList) {
+            byId.put(app.id(), app);
+            for (List<EventRef> events : app.eventsByDomain().values()) {
+                for (EventRef event : events) {
+                    eventsByName.putIfAbsent(event.name(), event);
+                }
+            }
+        }
+        return new Snapshot(appList, Map.copyOf(byId), Map.copyOf(eventsByName));
+    }
+
+    private static AppDefinition parseSingleApp(RawApp rawApp) {
+        String id = rawApp.id() == null ? "" : rawApp.id().trim().toLowerCase(Locale.ROOT);
+        if (!APP_ID.matcher(id).matches()) {
+            throw new IllegalArgumentException("App id '" + rawApp.id() + "' must match " + APP_ID.pattern());
+        }
+        Map<String, List<EventRef>> eventsByDomain = new LinkedHashMap<>();
+        Map<String, List<String>> rawEvents = rawApp.events() == null ? Map.of() : rawApp.events();
+        for (Map.Entry<String, List<String>> entry : rawEvents.entrySet()) {
+            String domain = entry.getKey() == null ? "" : entry.getKey().trim().toLowerCase(Locale.ROOT);
+            if (!DOMAIN.matcher(domain).matches()) {
+                throw new IllegalArgumentException("App '" + id + "' domain '" + entry.getKey()
+                        + "' must match " + DOMAIN.pattern());
+            }
+            List<EventRef> events = new ArrayList<>();
+            for (String spec : entry.getValue() == null ? List.<String>of() : entry.getValue()) {
+                events.add(parseEvent(id, domain, spec));
+            }
+            eventsByDomain.put(domain, List.copyOf(events));
+        }
+        boolean hasReadback = rawApp.readback() != null;
+        List<String> reports = hasReadback && rawApp.readback().reports() != null
+                ? List.copyOf(rawApp.readback().reports())
+                : List.of();
+        return new AppDefinition(id, Map.copyOf(eventsByDomain), hasReadback, reports);
     }
 
     // ---------------------------------------------------------------------------

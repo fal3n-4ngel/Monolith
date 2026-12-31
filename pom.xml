@@ -67,6 +67,13 @@
             <version>${google-cloud-bigquery.version}</version>
         </dependency>
 
+        <!-- Google Cloud Firestore SDK (shared control-plane registry & API keys) -->
+        <dependency>
+            <groupId>com.google.cloud</groupId>
+            <artifactId>google-cloud-firestore</artifactId>
+            <version>3.30.0</version>
+        </dependency>
+
         <!-- OpenAPI 3.1 & Swagger UI -->
         <dependency>
             <groupId>org.springdoc</groupId>

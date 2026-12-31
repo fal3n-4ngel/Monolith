@@ -3,6 +3,7 @@ package com.dashboard.api.config;
 import com.dashboard.api.events.AppRegistry;
 import com.dashboard.api.security.ClientKeyMap;
 import com.dashboard.api.security.ClientRegistry;
+import com.dashboard.api.security.DynamicKeyStore;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -52,8 +53,9 @@ public class SecurityConfig {
                                              ClientRegistry clientRegistry,
                                              ClientKeyMap clientKeyMap,
                                              AppRegistry appRegistry,
+                                             DynamicKeyStore dynamicKeyStore,
                                              @Value("${dashboard.allowed-email:}") String allowedEmail) {
-        return new ApiKeyAuthFilter(environment, clientRegistry, clientKeyMap, appRegistry, allowedEmail);
+        return new ApiKeyAuthFilter(environment, clientRegistry, clientKeyMap, appRegistry, dynamicKeyStore, allowedEmail);
     }
 
     @Bean

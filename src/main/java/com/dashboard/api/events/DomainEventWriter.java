@@ -2,11 +2,13 @@ package com.dashboard.api.events;
 
 import com.dashboard.api.ingest.BigQueryInserts;
 import com.dashboard.api.config.AuditProperties;
+import com.dashboard.api.notify.DiscordNotifier;
 import com.google.cloud.bigquery.BigQuery;
 import com.google.cloud.bigquery.TableId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
@@ -28,10 +30,19 @@ public class DomainEventWriter {
 
     private final ObjectProvider<BigQuery> bigQueryProvider;
     private final AuditProperties props;
+    private final ObjectProvider<DiscordNotifier> discordProvider;
 
     public DomainEventWriter(ObjectProvider<BigQuery> bigQueryProvider, AuditProperties props) {
+        this(bigQueryProvider, props, null);
+    }
+
+    @Autowired
+    public DomainEventWriter(ObjectProvider<BigQuery> bigQueryProvider,
+                             AuditProperties props,
+                             ObjectProvider<DiscordNotifier> discordProvider) {
         this.bigQueryProvider = bigQueryProvider;
         this.props = props;
+        this.discordProvider = discordProvider;
     }
 
     /**
@@ -50,7 +61,20 @@ public class DomainEventWriter {
         }
         // insertId = eventId: a retried postback lands once, not twice — which is also what
         // makes the connection retry inside insertOne safe.
-        BigQueryInserts.insertOne(bigQuery, TableId.of(props.bigqueryDomainDataset(), table), eventId, row);
+        boolean ok = BigQueryInserts.insertOne(bigQuery, TableId.of(props.bigqueryDomainDataset(), table), eventId, row);
+        if (!ok && discordProvider != null) {
+            DiscordNotifier discord = discordProvider.getIfAvailable();
+            if (discord != null) {
+                Object src = row != null ? row.get("source_app") : null;
+                discord.notifyAlert(
+                        "SEV-1",
+                        "BigQuery Domain Event Ingest",
+                        "BigQuery insertAll failed or rejected row after retries.",
+                        "table=" + table + " eventId=" + eventId,
+                        src == null ? "unknown" : String.valueOf(src)
+                );
+            }
+        }
     }
 
     /** Resolved lazily: the BigQuery bean is {@code @Lazy} so the app boots without credentials. */

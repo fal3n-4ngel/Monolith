@@ -4,6 +4,7 @@ import com.dashboard.api.events.AppRegistry;
 import com.dashboard.api.security.AuthenticatedClient;
 import com.dashboard.api.security.ClientKeyMap;
 import com.dashboard.api.security.ClientRegistry;
+import com.dashboard.api.security.DynamicKeyStore;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
 import com.google.api.client.http.javanet.NetHttpTransport;
@@ -48,12 +49,25 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     private final List<KeyBinding> keyBindings;
     private final String allowedEmail;
     private final GoogleIdTokenVerifier googleVerifier;
+    private final DynamicKeyStore dynamicKeyStore;
+    private final AppRegistry appRegistry;
 
     public ApiKeyAuthFilter(Environment environment,
                             ClientRegistry clientRegistry,
                             ClientKeyMap clientKeyMap,
                             AppRegistry appRegistry,
                             @Value("${dashboard.allowed-email:}") String allowedEmail) {
+        this(environment, clientRegistry, clientKeyMap, appRegistry, null, allowedEmail);
+    }
+
+    public ApiKeyAuthFilter(Environment environment,
+                            ClientRegistry clientRegistry,
+                            ClientKeyMap clientKeyMap,
+                            AppRegistry appRegistry,
+                            DynamicKeyStore dynamicKeyStore,
+                            @Value("${dashboard.allowed-email:}") String allowedEmail) {
+        this.appRegistry = appRegistry;
+        this.dynamicKeyStore = dynamicKeyStore;
         this.keyBindings = new ArrayList<>();
         for (ClientRegistry.ClientDefinition client : clientRegistry.clients()) {
             String source = hasText(client.keyProperty())
@@ -110,6 +124,12 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         for (KeyBinding binding : keyBindings) {
             if (constantTimeEquals(binding.token(), token)) {
                 return binding.client();
+            }
+        }
+        if (dynamicKeyStore != null) {
+            var dynamic = dynamicKeyStore.authenticate(token, appRegistry.appIds());
+            if (dynamic.isPresent()) {
+                return dynamic.get();
             }
         }
         return verifyGoogleIdToken(token);

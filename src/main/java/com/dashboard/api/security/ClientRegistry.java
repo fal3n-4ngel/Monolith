@@ -44,11 +44,13 @@ public class ClientRegistry {
     }
 
     private final List<ClientDefinition> clients;
+    private final AppRegistry appRegistry;
 
     public ClientRegistry(ResourceLoader resourceLoader,
                           ObjectMapper objectMapper,
                           AppRegistry appRegistry,
                           @Value("${monolith.clients-file:classpath:clients.json}") String location) {
+        this.appRegistry = appRegistry;
         Resource resource = resourceLoader.getResource(location);
         if (!resource.exists()) {
             throw new IllegalStateException("Client registry not found at '" + location + "'");
@@ -75,6 +77,11 @@ public class ClientRegistry {
         for (ClientDefinition client : clients) {
             if (client.name().equals(clientName)) {
                 return client.reports();
+            }
+        }
+        for (AppRegistry.AppDefinition app : appRegistry.apps()) {
+            if (app.id().equals(clientName) && app.hasReadback()) {
+                return app.readbackReports();
             }
         }
         return List.of();

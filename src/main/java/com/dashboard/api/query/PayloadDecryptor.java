@@ -40,12 +40,7 @@ public final class PayloadDecryptor {
     private final Map<String, DerivedKeyPair> cache = new ConcurrentHashMap<>();
 
     public PayloadDecryptor() {
-        this(
-                System.getenv("CONTINUUM_ENCRYPTION_KEY"),
-                System.getenv("CONTINUUM_ENCRYPTION_KEY_PREVIOUS"),
-                System.getenv("CONTINUUM_UAT_ENCRYPTION_KEY"),
-                System.getenv("CONTINUUM_UAT_ENCRYPTION_KEY_PREVIOUS")
-        );
+        this(null, null, null, null);
     }
 
     public PayloadDecryptor(String prdKey, String prdPrevKey, String uatKey, String uatPrevKey) {

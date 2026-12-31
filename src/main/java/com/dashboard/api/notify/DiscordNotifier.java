@@ -3,6 +3,7 @@ package com.dashboard.api.notify;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
@@ -29,17 +30,36 @@ public class DiscordNotifier {
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(5);
     private static final int MAX_ATTEMPTS = 2;
-    private static final int COLOR_GREEN = 0x22C55E;
-    private static final int COLOR_AMBER = 0xF59E0B;
+    public static final int COLOR_GREEN = 0x22C55E;
+    public static final int COLOR_AMBER = 0xF59E0B;
+    public static final int COLOR_RED = 0xEF4444;
     private static final int COLOR_MUTED_GRAY = 0x6B7280;
+    private static final String ON_CALL_ROLE_ID = "1586390499860947045";
 
     private final String webhookUrl;
+    private final String adminWebhookUrl;
+    private final String alertWebhookUrl;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build();
 
-    public DiscordNotifier(@Value("${discord.webhook-url:}") String webhookUrl) {
+    public DiscordNotifier(String webhookUrl) {
+        this(webhookUrl, "", "");
+    }
+
+    @Autowired
+    public DiscordNotifier(@Value("${discord.webhook-url:}") String webhookUrl,
+                           @Value("${discord.admin-url:}") String adminWebhookUrl,
+                           @Value("${discord.alert-url:}") String alertWebhookUrl) {
         this.webhookUrl = webhookUrl == null ? "" : webhookUrl.trim();
+        this.adminWebhookUrl = adminWebhookUrl == null ? "" : adminWebhookUrl.trim();
+        this.alertWebhookUrl = alertWebhookUrl == null ? "" : alertWebhookUrl.trim();
         if (this.webhookUrl.isBlank()) {
-            log.info("[Discord] No webhook configured; event notifications are skipped.");
+            log.info("[Discord] No event webhook configured; event notifications are skipped.");
+        }
+        if (this.adminWebhookUrl.isBlank()) {
+            log.info("[Discord] No admin webhook configured; admin notifications are skipped.");
+        }
+        if (this.alertWebhookUrl.isBlank()) {
+            log.info("[Discord] No alert webhook configured; system alerts are skipped.");
         }
     }
 
@@ -48,20 +68,77 @@ public class DiscordNotifier {
     /** Fire-and-forget event notification executed on a dedicated thread pool. */
     @Async("discordExecutor")
     public void notifyDomainEvent(String eventType, String sourceApp, String table, String environment, String eventId) {
-        if (webhookUrl.isBlank()) {
-            return;
-        }
-
-        if (System.currentTimeMillis() < mutedUntilMs) {
-            log.debug("[Discord] Notification skipped for {} — rate-limit circuit breaker active.", eventType);
-            return;
-        }
-
-        HttpRequest request;
+        if (webhookUrl.isBlank()) return;
         try {
-            request = buildRequest(eventType, sourceApp, table, environment, eventId);
+            sendWithBackoff(eventType, buildRequest(eventType, sourceApp, table, environment, eventId));
         } catch (Exception e) {
             log.warn("[Discord] Could not build notification", e);
+        }
+    }
+
+    /** Sends a Continuum-Admin-style embed to DISCORD_ADMIN_URL. */
+    @Async("discordExecutor")
+    public void notifyAdminAction(String title, String description, int color, List<Map<String, Object>> fields) {
+        if (adminWebhookUrl.isBlank()) return;
+        try {
+            Map<String, Object> embed = new LinkedHashMap<>();
+            embed.put("title", title);
+            embed.put("color", color);
+            if (description != null && !description.isBlank()) {
+                embed.put("description", description);
+            }
+            if (fields != null && !fields.isEmpty()) {
+                embed.put("fields", fields);
+            }
+            embed.put("timestamp", Instant.now().toString());
+            embed.put("footer", Map.of("text", "Monolith Admin · Audit"));
+
+            String body = MAPPER.writeValueAsString(Map.of(
+                    "username", "Monolith Admin",
+                    "embeds", List.of(embed)));
+            sendWithBackoff(title, postJson(adminWebhookUrl, body));
+        } catch (Exception e) {
+            log.warn("[Discord] Could not build admin notification", e);
+        }
+    }
+
+    /** Sends a Continuum-Alerts-style incident embed to DISCORD_ALERT_URL tagging @On-Call role. */
+    @Async("discordExecutor")
+    public void notifyAlert(String severity, String context, String message, String detail, String sourceApp) {
+        if (alertWebhookUrl.isBlank()) return;
+        try {
+            Map<String, Object> embed = new LinkedHashMap<>();
+            embed.put("title", "🚨 [" + severity + "] System Alert: " + context);
+            embed.put("color", COLOR_RED);
+            embed.put("timestamp", Instant.now().toString());
+            embed.put("footer", Map.of("text", "Monolith System · " + severity + " Incident"));
+            embed.put("fields", List.of(
+                    field("Severity", severity, true),
+                    field("Context", context, true),
+                    field("Source App", sourceApp, true),
+                    field("Message", "```\n" + truncate(message, 900) + "\n```", false),
+                    field("Detail", "```\n" + truncate(detail, 900) + "\n```", false)
+            ));
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("username", "Monolith Alerts");
+            payload.put("content", "<@&" + ON_CALL_ROLE_ID + ">");
+            payload.put("allowed_mentions", Map.of("roles", List.of(ON_CALL_ROLE_ID)));
+            payload.put("embeds", List.of(embed));
+
+            sendWithBackoff(context, postJson(alertWebhookUrl, MAPPER.writeValueAsString(payload)));
+        } catch (Exception e) {
+            log.warn("[Discord] Could not build alert notification", e);
+        }
+    }
+
+    public static Map<String, Object> embedField(String name, String value, boolean inline) {
+        return field(name, value, inline);
+    }
+
+    private void sendWithBackoff(String label, HttpRequest request) {
+        if (System.currentTimeMillis() < mutedUntilMs) {
+            log.debug("[Discord] Notification skipped for {} — rate-limit circuit breaker active.", label);
             return;
         }
 
@@ -69,23 +146,35 @@ public class DiscordNotifier {
             try {
                 HttpResponse<Void> response = http.send(request, HttpResponse.BodyHandlers.discarding());
                 if (response.statusCode() >= 200 && response.statusCode() < 300) {
-                    log.info("[Discord] Notified {} (attempt {})", eventType, attempt);
+                    log.info("[Discord] Notified {} (attempt {})", label, attempt);
                     return;
                 } else if (response.statusCode() == 429) {
-                    // Discord rate-limited: mute for 60 seconds to avoid wasting connection slots
                     mutedUntilMs = System.currentTimeMillis() + 60_000;
-                    log.warn("[Discord] Webhook rate-limited (429) for {}; muting for 60s", eventType);
+                    log.warn("[Discord] Webhook rate-limited (429) for {}; muting for 60s", label);
                     return;
                 } else {
-                    log.warn("[Discord] Webhook returned {} for {}", response.statusCode(), eventType);
+                    log.warn("[Discord] Webhook returned {} for {}", response.statusCode(), label);
                     return;
                 }
             } catch (Exception e) {
                 if (attempt < MAX_ATTEMPTS) {
-                    log.warn("[Discord] Send failed for {} ({}); retrying", eventType, e.getMessage());
+                    log.warn("[Discord] Send failed for {} ({}); retrying", label, e.getMessage());
                 }
             }
         }
+    }
+
+    private static HttpRequest postJson(String url, String body) {
+        return HttpRequest.newBuilder(URI.create(url))
+                .timeout(REQUEST_TIMEOUT)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .build();
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null || s.isBlank()) return "—";
+        return s.length() <= max ? s : s.substring(0, max - 3) + "...";
     }
 
     private HttpRequest buildRequest(String eventType, String sourceApp, String table, String environment, String eventId)

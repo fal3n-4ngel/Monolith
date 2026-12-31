@@ -72,6 +72,8 @@ reports:
 # Secret. Must be injected from Google Secret Manager; never commit a default here.
 discord:
   webhook-url: ${DISCORD_WEBHOOK_URL:}
+  admin-url: ${DISCORD_ADMIN_URL:}
+  alert-url: ${DISCORD_ALERT_URL:}
 
 # Ingest pipeline. See com.dashboard.api.config.AuditProperties. bigquery-* fields have no
 # entry here — they bind by relaxed env-var matching (AUDIT_BIGQUERY_ENABLED, etc.) straight

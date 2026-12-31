@@ -64,6 +64,10 @@ public class BigQuerySchemaProvisioner {
     @Async("bigqueryExecutor")
     @EventListener(ApplicationReadyEvent.class)
     public void provision() {
+        provisionSync();
+    }
+
+    public synchronized void provisionSync() {
         if (!enabled || !props.bigqueryEnabled()) {
             log.info("[Provision] Skipped (monolith.provision-bigquery={}, audit.bigquery-enabled={})",
                     enabled, props.bigqueryEnabled());

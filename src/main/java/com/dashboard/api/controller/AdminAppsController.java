@@ -87,7 +87,7 @@ public class AdminAppsController {
         }
 
         DynamicKeyStore.IssuedKey issued = keyStore.issueKey(def.id());
-        provisioner.provision();
+        provisioner.provisionSync();
 
         DiscordNotifier discord = discordProvider.getIfAvailable();
         if (discord != null) {
@@ -128,7 +128,7 @@ public class AdminAppsController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
 
-        provisioner.provision();
+        provisioner.provisionSync();
 
         DiscordNotifier discord = discordProvider.getIfAvailable();
         if (discord != null) {
@@ -186,7 +186,7 @@ public class AdminAppsController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "App not found: " + id);
         }
         keyStore.revokeKeysForApp(id.trim().toLowerCase());
-        provisioner.provision();
+        provisioner.provisionSync();
 
         DiscordNotifier discord = discordProvider.getIfAvailable();
         if (discord != null) {
